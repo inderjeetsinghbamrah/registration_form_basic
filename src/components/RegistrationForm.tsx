@@ -1,0 +1,1913 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { PhotoCropModal } from "@/components/PhotoCropModal";
+import { PrintableForm } from "@/components/PrintableForm";
+import { ReviewSummary, getMissingRequiredCount } from "@/components/ReviewSummary";
+import {
+  type ExtraQualificationErrors,
+  INITIAL_FORM_DATA,
+  TAB_FIELDS,
+  TAB_NAMES,
+  formatDigits4x3,
+  validateAllExtraQualifications,
+  validateExtraQualificationItem,
+  validateField,
+  validateRegistration,
+  validateTab,
+} from "@/lib/validation";
+import type {
+  ExtraQualification,
+  RegistrationField,
+  RegistrationFormData,
+} from "@/types/registration";
+
+const STORAGE_KEY = "gpcb_student_reg_next_v1";
+
+export function RegistrationForm() {
+  const [data, setData] = useState<RegistrationFormData>(INITIAL_FORM_DATA);
+  const [errors, setErrors] = useState<Partial<Record<RegistrationField, string>>>({});
+  const [extraQualErrors, setExtraQualErrors] = useState<
+    Record<string, ExtraQualificationErrors>
+  >({});
+  const [currentTab, setCurrentTab] = useState(0);
+  const [confirmDeclaration, setConfirmDeclaration] = useState(false);
+  const [percentageManuallyEdited, setPercentageManuallyEdited] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const [submittedRef, setSubmittedRef] = useState<string | null>(null);
+  const [rawPhotoForCrop, setRawPhotoForCrop] = useState<string | null>(null);
+
+  const tabBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Restore draft from localStorage on mount (async to avoid hydration mismatch & cascading render)
+  useEffect(() => {
+    queueMicrotask(() => {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as Partial<RegistrationFormData>;
+        setData((prev) => ({ ...prev, ...parsed }));
+      } catch {
+        // Ignore malformed draft
+      }
+    });
+  }, []);
+
+  // Persist draft to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    } catch {
+      // Ignore quota exceeded if photo is large
+    }
+  }, [data]);
+
+  const updateField = (name: RegistrationField, value: string) => {
+    setData((prev) => {
+      const next = { ...prev, [name]: value };
+
+      // Auto-calculate percentage when marks change unless manually overridden
+      if ((name === "obtainedMarks" || name === "totalMarks") && !percentageManuallyEdited) {
+        const obt = parseFloat(next.obtainedMarks);
+        const tot = parseFloat(next.totalMarks);
+        if (!isNaN(obt) && !isNaN(tot) && tot > 0 && obt <= tot) {
+          next.percentage = ((obt / tot) * 100).toFixed(2);
+        }
+      }
+
+      const err = validateField(name, next);
+      setErrors((prevErr) => {
+        const updated = { ...prevErr, [name]: err };
+        if (name === "obtainedMarks" || name === "totalMarks") {
+          updated.obtainedMarks = validateField("obtainedMarks", next);
+          updated.totalMarks = validateField("totalMarks", next);
+          if (next.percentage) {
+            updated.percentage = validateField("percentage", next);
+          }
+        }
+        if (name === "dob" || name === "admissionDate") {
+          if (next.dob) updated.dob = validateField("dob", next);
+        }
+        return updated;
+      });
+      return next;
+    });
+  };
+
+  const handleDigits4x3 = (name: "aadhaar" | "apaarId", raw: string) => {
+    updateField(name, formatDigits4x3(raw));
+  };
+
+  const handleNumericOnly = (name: RegistrationField, raw: string) => {
+    updateField(name, raw.replace(/\D/g, ""));
+  };
+
+  const addExtraQualification = () => {
+    const newItem: ExtraQualification = {
+      id: `qual-${Date.now()}`,
+      qualificationType: "12th",
+      customName: "",
+      boardOrUniversity: "",
+      instituteName: "",
+      streamOrTrade: "",
+      passingYear: "",
+      obtainedMarks: "",
+      totalMarks: "",
+      percentage: "",
+    };
+    setData((prev) => ({
+      ...prev,
+      otherQualification: "12th",
+      extraQualifications: [...prev.extraQualifications, newItem],
+    }));
+  };
+
+  const updateExtraQualification = (
+    id: string,
+    field: keyof ExtraQualification,
+    value: string
+  ) => {
+    setData((prev) => {
+      const nextList = prev.extraQualifications.map((q) => {
+        if (q.id !== id) return q;
+        const updated = { ...q, [field]: value };
+        if (field === "obtainedMarks" || field === "totalMarks") {
+          const obt = parseFloat(updated.obtainedMarks);
+          const tot = parseFloat(updated.totalMarks);
+          if (!isNaN(obt) && !isNaN(tot) && tot > 0 && obt <= tot) {
+            updated.percentage = ((obt / tot) * 100).toFixed(2);
+          }
+        }
+        return updated;
+      });
+      const first = nextList[0];
+      const summaryType: RegistrationFormData["otherQualification"] = !first
+        ? "None"
+        : first.qualificationType === "12th" || first.qualificationType === "ITI"
+          ? first.qualificationType
+          : "Other";
+      setExtraQualErrors((prevErr) => {
+        const updatedItem = nextList.find((q) => q.id === id);
+        if (!updatedItem) return prevErr;
+        const itemErrs = validateExtraQualificationItem(updatedItem);
+        const copy = { ...prevErr };
+        if (Object.keys(itemErrs).length > 0) {
+          copy[id] = itemErrs;
+        } else {
+          delete copy[id];
+        }
+        return copy;
+      });
+
+      return {
+        ...prev,
+        otherQualification: summaryType,
+        extraQualifications: nextList,
+      };
+    });
+  };
+
+  const removeExtraQualification = (id: string) => {
+    setExtraQualErrors((prevErr) => {
+      const copy = { ...prevErr };
+      delete copy[id];
+      return copy;
+    });
+    setData((prev) => {
+      const nextList = prev.extraQualifications.filter((q) => q.id !== id);
+      const first = nextList[0];
+      const summaryType: RegistrationFormData["otherQualification"] = !first
+        ? "None"
+        : first.qualificationType === "12th" || first.qualificationType === "ITI"
+          ? first.qualificationType
+          : "Other";
+      setExtraQualErrors((prevErr) => {
+        const updatedItem = nextList.find((q) => q.id === id);
+        if (!updatedItem) return prevErr;
+        const itemErrs = validateExtraQualificationItem(updatedItem);
+        const copy = { ...prevErr };
+        if (Object.keys(itemErrs).length > 0) {
+          copy[id] = itemErrs;
+        } else {
+          delete copy[id];
+        }
+        return copy;
+      });
+
+      return {
+        ...prev,
+        otherQualification: summaryType,
+        extraQualifications: nextList,
+      };
+    });
+  };
+
+  const handlePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setRawPhotoForCrop(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const switchTab = (nextIndex: number) => {
+    const clamped = Math.max(0, Math.min(5, nextIndex));
+    setCurrentTab(clamped);
+    setSubmittedRef(null);
+    setSubmitError("");
+    tabBtnRefs.current[clamped]?.scrollIntoView({
+      behavior: "smooth",
+      inline: "center",
+      block: "nearest",
+    });
+    if (window.scrollY > 20) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
+  const handleNext = () => {
+    const tabErrors = validateTab(currentTab, data);
+    let hasExtraErr = false;
+    if (currentTab === 3) {
+      const eqErrs = validateAllExtraQualifications(data);
+      setExtraQualErrors(eqErrs);
+      hasExtraErr = Object.keys(eqErrs).length > 0;
+    }
+    if (Object.keys(tabErrors).length > 0 || hasExtraErr) {
+      setErrors((prev) => ({ ...prev, ...tabErrors }));
+      return;
+    }
+    switchTab(currentTab + 1);
+  };
+
+  const handleReset = () => {
+    if (!window.confirm("Clear all entered details and start over?")) return;
+    setData(INITIAL_FORM_DATA);
+    setErrors({});
+    setExtraQualErrors({});
+    setConfirmDeclaration(false);
+    setPercentageManuallyEdited(false);
+    setSubmittedRef(null);
+    setSubmitError("");
+    if (photoInputRef.current) photoInputRef.current.value = "";
+    localStorage.removeItem(STORAGE_KEY);
+    switchTab(0);
+  };
+
+  const handleSubmit = async () => {
+    setSubmitError("");
+    const { fieldErrors, extraQualErrors: eqErrs } = validateRegistration(data);
+    if (Object.keys(fieldErrors).length > 0 || Object.keys(eqErrs).length > 0) {
+      setErrors(fieldErrors);
+      setExtraQualErrors(eqErrs);
+      setSubmitError("Please complete all required fields and fix any errors before submitting.");
+      return;
+    }
+    if (!confirmDeclaration) {
+      setSubmitError("Please accept the declaration checkbox to confirm.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/registrations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      const json = (await res.json()) as {
+        referenceNo?: string;
+        error?: string;
+        errors?: Partial<Record<RegistrationField, string>>;
+      };
+
+      if (!res.ok) {
+        if (json.errors) setErrors(json.errors);
+        setSubmitError(json.error || "Submission failed. Please check your details.");
+        return;
+      }
+
+      setSubmittedRef(json.referenceNo || "GPCB-2026-SAVED");
+      localStorage.removeItem(STORAGE_KEY);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch {
+      setSubmitError("Network error while submitting. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDownloadJson = () => {
+    const payload = { ...data, referenceNo: submittedRef };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${submittedRef || "registration"}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Progress & tab completion
+  const progressPercent = useMemo(() => {
+    const reqFields = TAB_FIELDS.slice(0, 5)
+      .flat()
+      .filter(
+        (f) =>
+          f !== "motherMobile" &&
+          f !== "apaarId" &&
+          (f !== "otherBoardName" || data.board === "Other")
+      );
+    const filled = reqFields.filter((f) => Boolean(String(data[f] || "").trim())).length;
+    return Math.round((filled / reqFields.length) * 100);
+  }, [data]);
+
+  const tabDone = useMemo(() => {
+    const done = [0, 1, 2, 3, 4].map(
+      (idx) => Object.keys(validateTab(idx, data)).length === 0
+    );
+    const allDone = done.every(Boolean) && confirmDeclaration;
+    return [...done, allDone];
+  }, [data, confirmDeclaration]);
+
+  const missingCount = useMemo(() => getMissingRequiredCount(data), [data]);
+
+  return (
+    <div className="page-wrapper">
+      {/* Fixed/Sticky Full-Width Header */}
+      <header className="college-header">
+        <div className="header-container">
+          <div className="header-top-row">
+            <div className="header-brand">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/college-logo.png"
+                alt="Government Polytechnic College, Bathinda Logo"
+                className="header-logo"
+              />
+              <div>
+                <h1>Government Polytechnic College, Bathinda</h1>
+                <p className="subtitle">
+                  Student Registration Form · Academic Year 2026–2029
+                </p>
+              </div>
+            </div>
+            <div className="progress-wrap" aria-label="Form completion progress">
+              <div className="progress-meta">
+                <span>
+                  Step {currentTab + 1} of 6 · {TAB_NAMES[currentTab]}
+                </span>
+                <span>{progressPercent}% complete</span>
+              </div>
+              <div className="progress-track">
+                <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div className="app-shell">
+
+      {/* Responsive Workspace Layout (Top tabs on mobile/tablet, Left sidebar on desktop) */}
+      <div className={`workspace-layout ${submittedRef ? "is-submitted" : ""}`}>
+        {/* Sticky Tab Navigation */}
+        {!submittedRef && (
+          <nav className="tab-nav" role="tablist" aria-label="Registration form sections">
+            {TAB_NAMES.map((label, idx) => (
+              <button
+                key={label}
+                ref={(el) => {
+                  tabBtnRefs.current[idx] = el;
+                }}
+                type="button"
+                role="tab"
+                aria-selected={currentTab === idx}
+                className={`tab-btn ${currentTab === idx ? "active" : ""} ${
+                  tabDone[idx] ? "done" : ""
+                }`}
+                onClick={() => switchTab(idx)}
+              >
+                <span className="tab-num">{idx + 1}</span>
+                <span className="tab-text">{label}</span>
+                <span className="tab-status" aria-hidden="true" />
+              </button>
+            ))}
+          </nav>
+        )}
+
+        {/* Main Container */}
+        <main className="form-container">
+        {submittedRef ? (
+          <section className="tab-panel active">
+            <div className="receipt-card">
+              <div className="receipt-badge">✓</div>
+              <h2>Registration Submitted!</h2>
+              <p className="receipt-ref">
+                Reference No: <strong>{submittedRef}</strong>
+              </p>
+              <p className="receipt-sub">
+                Your registration has been saved. Print or download a copy for your college
+                records.
+              </p>
+              <div className="receipt-actions">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => window.print()}
+                >
+                  Print / Save PDF
+                </button>
+                <button
+                  type="button"
+                  className="btn-outline"
+                  onClick={handleDownloadJson}
+                >
+                  Download Copy (JSON)
+                </button>
+                <button
+                  type="button"
+                  className="btn-text"
+                  onClick={() => {
+                    setSubmittedRef(null);
+                    setData(INITIAL_FORM_DATA);
+                    setConfirmDeclaration(false);
+                    switchTab(0);
+                  }}
+                >
+                  New Registration
+                </button>
+              </div>
+            </div>
+            <ReviewSummary data={data} />
+          </section>
+        ) : (
+          <form onSubmit={(e) => e.preventDefault()} noValidate>
+            {/* TAB 1: ADMISSION DETAILS (1-8 + Photo) */}
+            {currentTab === 0 && (
+              <section className="tab-panel active" role="tabpanel">
+                <div className="panel-header">
+                  <h2>Admission Details</h2>
+                  <p>Fields 1–8 · Basic course and admission information</p>
+                </div>
+
+                <div className="photo-card">
+                  <div className="photo-preview">
+                    {data.photoDataUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={data.photoDataUrl} alt="Uploaded student photo" />
+                    ) : (
+                      <span className="photo-placeholder">
+                        Passport
+                        <br />
+                        Photo
+                      </span>
+                    )}
+                  </div>
+                  <div className="photo-actions">
+                    <label htmlFor="studentPhoto" className="btn-outline btn-sm">
+                      {data.photoDataUrl ? "Change Photo" : "Upload Photo"}
+                    </label>
+                    <input
+                      ref={photoInputRef}
+                      type="file"
+                      id="studentPhoto"
+                      accept="image/*"
+                      hidden
+                      onChange={handlePhotoChange}
+                    />
+                    {data.photoDataUrl && (
+                      <>
+                        <button
+                          type="button"
+                          className="btn-outline btn-sm"
+                          onClick={() => setRawPhotoForCrop(data.photoDataUrl)}
+                        >
+                          Crop / Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-text btn-sm"
+                          onClick={() => {
+                            updateField("photoDataUrl", "");
+                            if (photoInputRef.current) photoInputRef.current.value = "";
+                          }}
+                        >
+                          Remove
+                        </button>
+                      </>
+                    )}
+                    <p className="field-hint">
+                      Auto-crops to passport size (Constrained or Free edit)
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid-2">
+                  <div className="field-group">
+                    <label htmlFor="academicYear">
+                      <span className="q-num">1.</span> Academic Year{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="academicYear"
+                      value={data.academicYear}
+                      className={errors.academicYear ? "invalid" : ""}
+                      onChange={(e) => updateField("academicYear", e.target.value)}
+                    />
+                    {errors.academicYear && (
+                      <div className="error-msg">{errors.academicYear}</div>
+                    )}
+                  </div>
+
+                  <div className="field-group">
+                    <label htmlFor="courseName">
+                      <span className="q-num">2.</span> Course Name{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="courseName"
+                      value={data.courseName}
+                      className={errors.courseName ? "invalid" : ""}
+                      onChange={(e) => updateField("courseName", e.target.value)}
+                    />
+                    {errors.courseName && (
+                      <div className="error-msg">{errors.courseName}</div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="field-group">
+                  <span className="field-label">
+                    <span className="q-num">3.</span> Admission Type{" "}
+                    <span className="req">*</span>
+                  </span>
+                  <div
+                    className={`pill-group ${errors.admissionType ? "invalid-group" : ""}`}
+                  >
+                    {(["Regular", "Lateral Entry"] as const).map((opt) => (
+                      <label key={opt} className="pill-option">
+                        <input
+                          type="radio"
+                          name="admissionType"
+                          checked={data.admissionType === opt}
+                          onChange={() => updateField("admissionType", opt)}
+                        />
+                        <span>{opt}</span>
+                      </label>
+                    ))}
+                  </div>
+                  {errors.admissionType && (
+                    <div className="error-msg">{errors.admissionType}</div>
+                  )}
+                </div>
+
+                <div className="grid-2">
+                  <div className="field-group">
+                    <label htmlFor="classRollNumber">
+                      <span className="q-num">4.</span> Class Roll Number{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="classRollNumber"
+                      placeholder="e.g. 260101"
+                      inputMode="numeric"
+                      value={data.classRollNumber}
+                      className={errors.classRollNumber ? "invalid" : ""}
+                      onChange={(e) => updateField("classRollNumber", e.target.value)}
+                    />
+                    {errors.classRollNumber && (
+                      <div className="error-msg">{errors.classRollNumber}</div>
+                    )}
+                  </div>
+
+                  <div className="field-group">
+                    <label htmlFor="boardRollNumber">
+                      <span className="q-num">5.</span> Board Roll Number{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="boardRollNumber"
+                      placeholder="e.g. 261045012"
+                      inputMode="numeric"
+                      value={data.boardRollNumber}
+                      className={errors.boardRollNumber ? "invalid" : ""}
+                      onChange={(e) => updateField("boardRollNumber", e.target.value)}
+                    />
+                    {errors.boardRollNumber && (
+                      <div className="error-msg">{errors.boardRollNumber}</div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid-2">
+                  <div className="field-group">
+                    <label htmlFor="admissionDate">
+                      <span className="q-num">6.</span> Admission Date{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="date"
+                      id="admissionDate"
+                      value={data.admissionDate}
+                      className={errors.admissionDate ? "invalid" : ""}
+                      onChange={(e) => updateField("admissionDate", e.target.value)}
+                    />
+                    {errors.admissionDate && (
+                      <div className="error-msg">{errors.admissionDate}</div>
+                    )}
+                  </div>
+
+                  <div className="field-group">
+                    <span className="field-label">
+                      <span className="q-num">7.</span> Counselling Round{" "}
+                      <span className="req">*</span>
+                    </span>
+                    <div
+                      className={`pill-group pill-compact ${
+                        errors.counsellingRound ? "invalid-group" : ""
+                      }`}
+                    >
+                      {(["1", "2", "3"] as const).map((opt) => (
+                        <label key={opt} className="pill-option">
+                          <input
+                            type="radio"
+                            name="counsellingRound"
+                            checked={data.counsellingRound === opt}
+                            onChange={() => updateField("counsellingRound", opt)}
+                          />
+                          <span>{opt}</span>
+                        </label>
+                      ))}
+                    </div>
+                    {errors.counsellingRound && (
+                      <div className="error-msg">{errors.counsellingRound}</div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="field-group">
+                  <span className="field-label">
+                    <span className="q-num">8.</span> Fee Category{" "}
+                    <span className="req">*</span>
+                  </span>
+                  <div
+                    className={`pill-group ${errors.feeCategory ? "invalid-group" : ""}`}
+                  >
+                    {(
+                      [
+                        "Full Fees",
+                        "CM Scholarship",
+                        "PM Scholarship",
+                        "Fee Waiver",
+                      ] as const
+                    ).map((opt) => (
+                      <label key={opt} className="pill-option">
+                        <input
+                          type="radio"
+                          name="feeCategory"
+                          checked={data.feeCategory === opt}
+                          onChange={() => updateField("feeCategory", opt)}
+                        />
+                        <span>{opt}</span>
+                      </label>
+                    ))}
+                  </div>
+                  {errors.feeCategory && (
+                    <div className="error-msg">{errors.feeCategory}</div>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* TAB 2: PERSONAL & FAMILY DETAILS (9-19) */}
+            {currentTab === 1 && (
+              <section className="tab-panel active" role="tabpanel">
+                <div className="panel-header">
+                  <h2>Personal &amp; Family Details</h2>
+                  <p>Fields 9–19 · Student and parent information</p>
+                </div>
+
+                <div className="grid-2">
+                  <div className="field-group">
+                    <label htmlFor="studentName">
+                      <span className="q-num">9.</span> Name of Student{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="studentName"
+                      placeholder="Full name as per 10th certificate"
+                      autoComplete="name"
+                      value={data.studentName}
+                      className={errors.studentName ? "invalid" : ""}
+                      onChange={(e) => updateField("studentName", e.target.value)}
+                    />
+                    {errors.studentName && (
+                      <div className="error-msg">{errors.studentName}</div>
+                    )}
+                  </div>
+
+                  <div className="field-group">
+                    <label htmlFor="dob">
+                      <span className="q-num">10.</span> Date of Birth{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="date"
+                      id="dob"
+                      autoComplete="bday"
+                      value={data.dob}
+                      className={errors.dob ? "invalid" : ""}
+                      onChange={(e) => updateField("dob", e.target.value)}
+                    />
+                    {errors.dob && <div className="error-msg">{errors.dob}</div>}
+                  </div>
+                </div>
+
+                <div className="grid-2">
+                  <div className="field-group">
+                    <label htmlFor="fatherName">
+                      <span className="q-num">11.</span> Father&apos;s Name{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="fatherName"
+                      placeholder="Father's full name"
+                      value={data.fatherName}
+                      className={errors.fatherName ? "invalid" : ""}
+                      onChange={(e) => updateField("fatherName", e.target.value)}
+                    />
+                    {errors.fatherName && (
+                      <div className="error-msg">{errors.fatherName}</div>
+                    )}
+                  </div>
+
+                  <div className="field-group">
+                    <label htmlFor="motherName">
+                      <span className="q-num">12.</span> Mother&apos;s Name{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="motherName"
+                      placeholder="Mother's full name"
+                      value={data.motherName}
+                      className={errors.motherName ? "invalid" : ""}
+                      onChange={(e) => updateField("motherName", e.target.value)}
+                    />
+                    {errors.motherName && (
+                      <div className="error-msg">{errors.motherName}</div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid-2">
+                  <div className="field-group">
+                    <span className="field-label">
+                      <span className="q-num">13.</span> Gender{" "}
+                      <span className="req">*</span>
+                    </span>
+                    <div className={`pill-group ${errors.gender ? "invalid-group" : ""}`}>
+                      {(["Male", "Female"] as const).map((opt) => (
+                        <label key={opt} className="pill-option">
+                          <input
+                            type="radio"
+                            name="gender"
+                            checked={data.gender === opt}
+                            onChange={() => updateField("gender", opt)}
+                          />
+                          <span>{opt}</span>
+                        </label>
+                      ))}
+                    </div>
+                    {errors.gender && <div className="error-msg">{errors.gender}</div>}
+                  </div>
+
+                  <div className="field-group">
+                    <span className="field-label">
+                      <span className="q-num">14.</span> Category{" "}
+                      <span className="req">*</span>
+                    </span>
+                    <div
+                      className={`pill-group pill-compact ${
+                        errors.category ? "invalid-group" : ""
+                      }`}
+                    >
+                      {(["General", "SC", "ST", "BC"] as const).map((opt) => (
+                        <label key={opt} className="pill-option">
+                          <input
+                            type="radio"
+                            name="category"
+                            checked={data.category === opt}
+                            onChange={() => updateField("category", opt)}
+                          />
+                          <span>{opt}</span>
+                        </label>
+                      ))}
+                    </div>
+                    {errors.category && (
+                      <div className="error-msg">{errors.category}</div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid-2">
+                  <div className="field-group">
+                    <label htmlFor="studentMobile">
+                      <span className="q-num">15.</span> Mobile Number{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <div className="input-prefix-wrap">
+                      <span className="input-prefix">+91</span>
+                      <input
+                        type="tel"
+                        id="studentMobile"
+                        placeholder="10-digit mobile number"
+                        inputMode="numeric"
+                        maxLength={10}
+                        value={data.studentMobile}
+                        className={errors.studentMobile ? "invalid" : ""}
+                        onChange={(e) =>
+                          handleNumericOnly("studentMobile", e.target.value)
+                        }
+                      />
+                    </div>
+                    {errors.studentMobile && (
+                      <div className="error-msg">{errors.studentMobile}</div>
+                    )}
+                  </div>
+
+                  <div className="field-group">
+                    <label htmlFor="email">
+                      <span className="q-num">16.</span> E-Mail ID{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="email"
+                      id="email"
+                      placeholder="student@example.com"
+                      autoComplete="email"
+                      value={data.email}
+                      className={errors.email ? "invalid" : ""}
+                      onChange={(e) => updateField("email", e.target.value)}
+                    />
+                    {errors.email && <div className="error-msg">{errors.email}</div>}
+                  </div>
+                </div>
+
+                <div className="grid-2">
+                  <div className="field-group">
+                    <label htmlFor="annualIncome">
+                      <span className="q-num">17.</span> Annual Income of Parents (₹){" "}
+                      <span className="req">*</span>
+                    </label>
+                    <div className="input-prefix-wrap">
+                      <span className="input-prefix">₹</span>
+                      <input
+                        type="number"
+                        id="annualIncome"
+                        placeholder="e.g. 150000"
+                        inputMode="numeric"
+                        min={0}
+                        value={data.annualIncome}
+                        className={errors.annualIncome ? "invalid" : ""}
+                        onChange={(e) => updateField("annualIncome", e.target.value)}
+                      />
+                    </div>
+                    {errors.annualIncome && (
+                      <div className="error-msg">{errors.annualIncome}</div>
+                    )}
+                  </div>
+
+                  <div className="field-group">
+                    <label htmlFor="occupation">
+                      <span className="q-num">18.</span> Occupation{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="occupation"
+                      list="occupation-list"
+                      placeholder="e.g. Farmer, Business, Govt. Service"
+                      value={data.occupation}
+                      className={errors.occupation ? "invalid" : ""}
+                      onChange={(e) => updateField("occupation", e.target.value)}
+                    />
+                    <datalist id="occupation-list">
+                      <option value="Agriculture / Farmer" />
+                      <option value="Private Service" />
+                      <option value="Government Service" />
+                      <option value="Self-Employed / Business" />
+                      <option value="Daily Wage / Labour" />
+                    </datalist>
+                    {errors.occupation && (
+                      <div className="error-msg">{errors.occupation}</div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="sub-section-title">
+                  <span className="q-num">19.</span> Mobile Number of Parents
+                </div>
+                <div className="grid-2">
+                  <div className="field-group">
+                    <label htmlFor="fatherMobile">
+                      Father&apos;s Mobile <span className="req">*</span>
+                    </label>
+                    <div className="input-prefix-wrap">
+                      <span className="input-prefix">+91</span>
+                      <input
+                        type="tel"
+                        id="fatherMobile"
+                        placeholder="10-digit mobile number"
+                        inputMode="numeric"
+                        maxLength={10}
+                        value={data.fatherMobile}
+                        className={errors.fatherMobile ? "invalid" : ""}
+                        onChange={(e) =>
+                          handleNumericOnly("fatherMobile", e.target.value)
+                        }
+                      />
+                    </div>
+                    {errors.fatherMobile && (
+                      <div className="error-msg">{errors.fatherMobile}</div>
+                    )}
+                  </div>
+
+                  <div className="field-group">
+                    <label htmlFor="motherMobile">Mother&apos;s Mobile</label>
+                    <div className="input-prefix-wrap">
+                      <span className="input-prefix">+91</span>
+                      <input
+                        type="tel"
+                        id="motherMobile"
+                        placeholder="10-digit mobile (optional)"
+                        inputMode="numeric"
+                        maxLength={10}
+                        value={data.motherMobile}
+                        className={errors.motherMobile ? "invalid" : ""}
+                        onChange={(e) =>
+                          handleNumericOnly("motherMobile", e.target.value)
+                        }
+                      />
+                    </div>
+                    {errors.motherMobile && (
+                      <div className="error-msg">{errors.motherMobile}</div>
+                    )}
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* TAB 3: ADDRESS DETAILS (20-26) */}
+            {currentTab === 2 && (
+              <section className="tab-panel active" role="tabpanel">
+                <div className="panel-header">
+                  <h2>Address Details</h2>
+                  <p>Fields 20–26 · Permanent residential address</p>
+                </div>
+
+                <div className="field-group">
+                  <span className="field-label">
+                    <span className="q-num">20.</span> Region{" "}
+                    <span className="req">*</span>
+                  </span>
+                  <div className={`pill-group ${errors.region ? "invalid-group" : ""}`}>
+                    {(["Rural", "Urban"] as const).map((opt) => (
+                      <label key={opt} className="pill-option">
+                        <input
+                          type="radio"
+                          name="region"
+                          checked={data.region === opt}
+                          onChange={() => updateField("region", opt)}
+                        />
+                        <span>{opt}</span>
+                      </label>
+                    ))}
+                  </div>
+                  {errors.region && <div className="error-msg">{errors.region}</div>}
+                </div>
+
+                <div className="field-group">
+                  <label htmlFor="addressLine1">
+                    <span className="q-num">21.</span> Address Line 1{" "}
+                    <span className="req">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    id="addressLine1"
+                    placeholder="House No., Street, Ward / Mohalla"
+                    autoComplete="street-address"
+                    value={data.addressLine1}
+                    className={errors.addressLine1 ? "invalid" : ""}
+                    onChange={(e) => updateField("addressLine1", e.target.value)}
+                  />
+                  {errors.addressLine1 && (
+                    <div className="error-msg">{errors.addressLine1}</div>
+                  )}
+                </div>
+
+                <div className="grid-2">
+                  <div className="field-group">
+                    <label htmlFor="villageTown">
+                      <span className="q-num">22.</span> Village / Town Name{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="villageTown"
+                      placeholder="Village or Town name"
+                      value={data.villageTown}
+                      className={errors.villageTown ? "invalid" : ""}
+                      onChange={(e) => updateField("villageTown", e.target.value)}
+                    />
+                    {errors.villageTown && (
+                      <div className="error-msg">{errors.villageTown}</div>
+                    )}
+                  </div>
+
+                  <div className="field-group">
+                    <label htmlFor="tehsil">
+                      <span className="q-num">23.</span> Tehsil{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="tehsil"
+                      placeholder="e.g. Bathinda, Talwandi Sabo"
+                      value={data.tehsil}
+                      className={errors.tehsil ? "invalid" : ""}
+                      onChange={(e) => updateField("tehsil", e.target.value)}
+                    />
+                    {errors.tehsil && <div className="error-msg">{errors.tehsil}</div>}
+                  </div>
+                </div>
+
+                <div className="grid-3">
+                  <div className="field-group">
+                    <label htmlFor="district">
+                      <span className="q-num">24.</span> District{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="district"
+                      placeholder="e.g. Bathinda"
+                      value={data.district}
+                      className={errors.district ? "invalid" : ""}
+                      onChange={(e) => updateField("district", e.target.value)}
+                    />
+                    {errors.district && (
+                      <div className="error-msg">{errors.district}</div>
+                    )}
+                  </div>
+
+                  <div className="field-group">
+                    <label htmlFor="state">
+                      <span className="q-num">25.</span> State{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="state"
+                      list="states-list"
+                      placeholder="State"
+                      value={data.state}
+                      className={errors.state ? "invalid" : ""}
+                      onChange={(e) => updateField("state", e.target.value)}
+                    />
+                    {errors.state && <div className="error-msg">{errors.state}</div>}
+                  </div>
+
+                  <div className="field-group">
+                    <label htmlFor="pinCode">
+                      <span className="q-num">26.</span> PIN Code{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="pinCode"
+                      placeholder="6-digit PIN"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={data.pinCode}
+                      className={errors.pinCode ? "invalid" : ""}
+                      onChange={(e) => handleNumericOnly("pinCode", e.target.value)}
+                    />
+                    {errors.pinCode && <div className="error-msg">{errors.pinCode}</div>}
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* TAB 4: QUALIFICATIONS & FEE DETAILS (27-39) */}
+            {currentTab === 3 && (
+              <section className="tab-panel active" role="tabpanel">
+                <div className="panel-header">
+                  <h2>Qualifications &amp; Fee Details</h2>
+                  <p>
+                    10th Matriculation (Fixed · Fields 27–37), Additional Qualifications,
+                    and Tuition Fee (Field 39)
+                  </p>
+                </div>
+
+                <div className="sub-section-title">10th Matriculation Details (Fixed)</div>
+
+                <div className="grid-2">
+                  <div className="field-group">
+                    <span className="field-label">
+                      <span className="q-num">27.</span> 10th School Type{" "}
+                      <span className="req">*</span>
+                    </span>
+                    <div
+                      className={`pill-group ${errors.schoolType ? "invalid-group" : ""}`}
+                    >
+                      {(["Govt.", "Private"] as const).map((opt) => (
+                        <label key={opt} className="pill-option">
+                          <input
+                            type="radio"
+                            name="schoolType"
+                            checked={data.schoolType === opt}
+                            onChange={() => updateField("schoolType", opt)}
+                          />
+                          <span>{opt}</span>
+                        </label>
+                      ))}
+                    </div>
+                    {errors.schoolType && (
+                      <div className="error-msg">{errors.schoolType}</div>
+                    )}
+                  </div>
+
+                  <div className="field-group">
+                    <span className="field-label">
+                      <span className="q-num">28.</span> Board{" "}
+                      <span className="req">*</span>
+                    </span>
+                    <div
+                      className={`pill-group pill-compact ${
+                        errors.board ? "invalid-group" : ""
+                      }`}
+                    >
+                      {(["PSEB", "CBSE", "ICSE", "Other"] as const).map((opt) => (
+                        <label key={opt} className="pill-option">
+                          <input
+                            type="radio"
+                            name="board"
+                            checked={data.board === opt}
+                            onChange={() => updateField("board", opt)}
+                          />
+                          <span>{opt}</span>
+                        </label>
+                      ))}
+                    </div>
+                    {errors.board && <div className="error-msg">{errors.board}</div>}
+                  </div>
+                </div>
+
+                {data.board === "Other" && (
+                  <div className="field-group">
+                    <label htmlFor="otherBoardName">
+                      Specify Board Name <span className="req">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="otherBoardName"
+                      placeholder="Enter your 10th board name"
+                      value={data.otherBoardName}
+                      className={errors.otherBoardName ? "invalid" : ""}
+                      onChange={(e) => updateField("otherBoardName", e.target.value)}
+                    />
+                    {errors.otherBoardName && (
+                      <div className="error-msg">{errors.otherBoardName}</div>
+                    )}
+                  </div>
+                )}
+
+                <div className="field-group">
+                  <label htmlFor="schoolName">
+                    <span className="q-num">29.</span> 10th School Name{" "}
+                    <span className="req">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    id="schoolName"
+                    placeholder="Full name of 10th school"
+                    value={data.schoolName}
+                    className={errors.schoolName ? "invalid" : ""}
+                    onChange={(e) => updateField("schoolName", e.target.value)}
+                  />
+                  {errors.schoolName && (
+                    <div className="error-msg">{errors.schoolName}</div>
+                  )}
+                </div>
+
+                <div className="field-group">
+                  <label htmlFor="schoolAddress">
+                    <span className="q-num">30.</span> School Address Line 1{" "}
+                    <span className="req">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    id="schoolAddress"
+                    placeholder="School locality / village / street"
+                    value={data.schoolAddress}
+                    className={errors.schoolAddress ? "invalid" : ""}
+                    onChange={(e) => updateField("schoolAddress", e.target.value)}
+                  />
+                  {errors.schoolAddress && (
+                    <div className="error-msg">{errors.schoolAddress}</div>
+                  )}
+                </div>
+
+                <div className="grid-3">
+                  <div className="field-group">
+                    <label htmlFor="schoolDistrict">
+                      <span className="q-num">31.</span> District{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="schoolDistrict"
+                      placeholder="School district"
+                      value={data.schoolDistrict}
+                      className={errors.schoolDistrict ? "invalid" : ""}
+                      onChange={(e) => updateField("schoolDistrict", e.target.value)}
+                    />
+                    {errors.schoolDistrict && (
+                      <div className="error-msg">{errors.schoolDistrict}</div>
+                    )}
+                  </div>
+
+                  <div className="field-group">
+                    <label htmlFor="schoolState">
+                      <span className="q-num">32.</span> State{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="schoolState"
+                      list="states-list"
+                      placeholder="School state"
+                      value={data.schoolState}
+                      className={errors.schoolState ? "invalid" : ""}
+                      onChange={(e) => updateField("schoolState", e.target.value)}
+                    />
+                    {errors.schoolState && (
+                      <div className="error-msg">{errors.schoolState}</div>
+                    )}
+                  </div>
+
+                  <div className="field-group">
+                    <label htmlFor="schoolPinCode">
+                      <span className="q-num">33.</span> PIN Code{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="schoolPinCode"
+                      placeholder="6-digit PIN"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={data.schoolPinCode}
+                      className={errors.schoolPinCode ? "invalid" : ""}
+                      onChange={(e) =>
+                        handleNumericOnly("schoolPinCode", e.target.value)
+                      }
+                    />
+                    {errors.schoolPinCode && (
+                      <div className="error-msg">{errors.schoolPinCode}</div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid-3">
+                  <div className="field-group">
+                    <label htmlFor="obtainedMarks">
+                      <span className="q-num">34.</span> Obtained Marks{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="number"
+                      id="obtainedMarks"
+                      placeholder="e.g. 520"
+                      inputMode="decimal"
+                      min={0}
+                      step="any"
+                      value={data.obtainedMarks}
+                      className={errors.obtainedMarks ? "invalid" : ""}
+                      onChange={(e) => {
+                        setPercentageManuallyEdited(false);
+                        updateField("obtainedMarks", e.target.value);
+                      }}
+                    />
+                    {errors.obtainedMarks && (
+                      <div className="error-msg">{errors.obtainedMarks}</div>
+                    )}
+                  </div>
+
+                  <div className="field-group">
+                    <label htmlFor="totalMarks">
+                      <span className="q-num">35.</span> Total Marks{" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="number"
+                      id="totalMarks"
+                      placeholder="e.g. 650"
+                      inputMode="decimal"
+                      min={1}
+                      step="any"
+                      value={data.totalMarks}
+                      className={errors.totalMarks ? "invalid" : ""}
+                      onChange={(e) => {
+                        setPercentageManuallyEdited(false);
+                        updateField("totalMarks", e.target.value);
+                      }}
+                    />
+                    {errors.totalMarks && (
+                      <div className="error-msg">{errors.totalMarks}</div>
+                    )}
+                  </div>
+
+                  <div className="field-group">
+                    <label htmlFor="percentage">
+                      <span className="q-num">36.</span> Percentage (%){" "}
+                      <span className="req">*</span>
+                    </label>
+                    <input
+                      type="number"
+                      id="percentage"
+                      placeholder="Auto-calculated"
+                      inputMode="decimal"
+                      min={0}
+                      max={100}
+                      step="0.01"
+                      value={data.percentage}
+                      className={errors.percentage ? "invalid" : ""}
+                      onChange={(e) => {
+                        setPercentageManuallyEdited(true);
+                        updateField("percentage", e.target.value);
+                      }}
+                    />
+                    <span className="field-hint">Auto-filled from marks</span>
+                    {errors.percentage && (
+                      <div className="error-msg">{errors.percentage}</div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="field-group">
+                  <label htmlFor="passingYear">
+                    <span className="q-num">37.</span> Year of Passing{" "}
+                    <span className="req">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    id="passingYear"
+                    placeholder="e.g. 2026"
+                    inputMode="numeric"
+                    min={2000}
+                    max={2026}
+                    value={data.passingYear}
+                    className={errors.passingYear ? "invalid" : ""}
+                    onChange={(e) => updateField("passingYear", e.target.value)}
+                  />
+                  {errors.passingYear && (
+                    <div className="error-msg">{errors.passingYear}</div>
+                  )}
+                </div>
+
+                <hr className="section-divider" />
+
+                <div className="extra-qual-header">
+                  <div>
+                    <div className="sub-section-title" style={{ margin: 0 }}>
+                      <span className="q-num">38.</span> Additional Qualifications
+                      (Optional)
+                    </div>
+                    <p className="field-hint" style={{ margin: "2px 0 0" }}>
+                      Add 12th, ITI, Diploma, or any other qualification you have completed
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-outline btn-sm"
+                    onClick={addExtraQualification}
+                  >
+                    + Add Qualification
+                  </button>
+                </div>
+
+                {data.extraQualifications.length === 0 ? (
+                  <div className="empty-qual-box">
+                    No extra qualifications added. Tap <strong>+ Add Qualification</strong>{" "}
+                    if you have 12th, ITI, Diploma, or other certificates.
+                  </div>
+                ) : (
+                  <div className="extra-qual-list">
+                    {data.extraQualifications.map((qual, idx) => (
+                      <div key={qual.id} className="extra-qual-card">
+                        <div className="extra-qual-card-head">
+                          <strong>Qualification #{idx + 1}</strong>
+                          <button
+                            type="button"
+                            className="btn-text btn-sm"
+                            style={{ color: "var(--danger)" }}
+                            onClick={() => removeExtraQualification(qual.id)}
+                          >
+                            ✕ Remove
+                          </button>
+                        </div>
+
+                        <div className="grid-2">
+                          <div className="field-group">
+                            <label>Qualification Type</label>
+                            <div className="pill-group pill-compact">
+                              {(["12th", "ITI", "Diploma", "Certificate", "Other"] as const).map(
+                                (t) => (
+                                  <label key={t} className="pill-option">
+                                    <input
+                                      type="radio"
+                                      name={`extra-type-${qual.id}`}
+                                      checked={qual.qualificationType === t}
+                                      onChange={() =>
+                                        updateExtraQualification(
+                                          qual.id,
+                                          "qualificationType",
+                                          t
+                                        )
+                                      }
+                                    />
+                                    <span>{t}</span>
+                                  </label>
+                                )
+                              )}
+                            </div>
+                          </div>
+
+                          {qual.qualificationType === "Other" ? (
+                            <div className="field-group">
+                              <label>
+                                Specify Qualification Name <span className="req">*</span>
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="e.g. Polytechnic / Skill Course"
+                                value={qual.customName}
+                                className={
+                                  extraQualErrors[qual.id]?.customName ? "invalid" : ""
+                                }
+                                onChange={(e) =>
+                                  updateExtraQualification(
+                                    qual.id,
+                                    "customName",
+                                    e.target.value
+                                  )
+                                }
+                              />
+                              {extraQualErrors[qual.id]?.customName && (
+                                <div className="error-msg">
+                                  {extraQualErrors[qual.id].customName}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="field-group">
+                              <label>Stream / Trade / Specialization</label>
+                              <input
+                                type="text"
+                                placeholder="e.g. Non-Medical, Electrician, Draftsman"
+                                value={qual.streamOrTrade}
+                                onChange={(e) =>
+                                  updateExtraQualification(
+                                    qual.id,
+                                    "streamOrTrade",
+                                    e.target.value
+                                  )
+                                }
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="grid-2">
+                          <div className="field-group">
+                            <label>
+                              Board / University / Council <span className="req">*</span>
+                            </label>
+                            <input
+                              type="text"
+                              placeholder="e.g. PSEB, CBSE, NCVT, PSBTE"
+                              value={qual.boardOrUniversity}
+                              className={
+                                extraQualErrors[qual.id]?.boardOrUniversity
+                                  ? "invalid"
+                                  : ""
+                              }
+                              onChange={(e) =>
+                                updateExtraQualification(
+                                  qual.id,
+                                  "boardOrUniversity",
+                                  e.target.value
+                                )
+                              }
+                            />
+                            {extraQualErrors[qual.id]?.boardOrUniversity && (
+                              <div className="error-msg">
+                                {extraQualErrors[qual.id].boardOrUniversity}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="field-group">
+                            <label>
+                              School / Institute Name <span className="req">*</span>
+                            </label>
+                            <input
+                              type="text"
+                              placeholder="Full institute name"
+                              value={qual.instituteName}
+                              className={
+                                extraQualErrors[qual.id]?.instituteName ? "invalid" : ""
+                              }
+                              onChange={(e) =>
+                                updateExtraQualification(
+                                  qual.id,
+                                  "instituteName",
+                                  e.target.value
+                                )
+                              }
+                            />
+                            {extraQualErrors[qual.id]?.instituteName && (
+                              <div className="error-msg">
+                                {extraQualErrors[qual.id].instituteName}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid-3">
+                          <div className="field-group">
+                            <label>
+                              Passing Year <span className="req">*</span>
+                            </label>
+                            <input
+                              type="number"
+                              placeholder="e.g. 2026"
+                              inputMode="numeric"
+                              min={2000}
+                              max={2026}
+                              value={qual.passingYear}
+                              className={
+                                extraQualErrors[qual.id]?.passingYear ? "invalid" : ""
+                              }
+                              onChange={(e) =>
+                                updateExtraQualification(
+                                  qual.id,
+                                  "passingYear",
+                                  e.target.value
+                                )
+                              }
+                            />
+                            {extraQualErrors[qual.id]?.passingYear && (
+                              <div className="error-msg">
+                                {extraQualErrors[qual.id].passingYear}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="field-group">
+                            <label>Obtained / Max Marks</label>
+                            <div className="marks-split">
+                              <input
+                                type="number"
+                                placeholder="Obtained"
+                                inputMode="decimal"
+                                min={0}
+                                value={qual.obtainedMarks}
+                                className={
+                                  extraQualErrors[qual.id]?.obtainedMarks ? "invalid" : ""
+                                }
+                                onChange={(e) =>
+                                  updateExtraQualification(
+                                    qual.id,
+                                    "obtainedMarks",
+                                    e.target.value
+                                  )
+                                }
+                              />
+                              <input
+                                type="number"
+                                placeholder="Max/Total"
+                                inputMode="decimal"
+                                min={1}
+                                value={qual.totalMarks}
+                                className={
+                                  extraQualErrors[qual.id]?.totalMarks ? "invalid" : ""
+                                }
+                                onChange={(e) =>
+                                  updateExtraQualification(
+                                    qual.id,
+                                    "totalMarks",
+                                    e.target.value
+                                  )
+                                }
+                              />
+                            </div>
+                            {(extraQualErrors[qual.id]?.obtainedMarks ||
+                              extraQualErrors[qual.id]?.totalMarks) && (
+                              <div className="error-msg">
+                                {extraQualErrors[qual.id]?.obtainedMarks ||
+                                  extraQualErrors[qual.id]?.totalMarks}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="field-group">
+                            <label>Percentage (%)</label>
+                            <input
+                              type="number"
+                              placeholder="Auto / Manual"
+                              inputMode="decimal"
+                              min={0}
+                              max={100}
+                              step="0.01"
+                              value={qual.percentage}
+                              className={
+                                extraQualErrors[qual.id]?.percentage ? "invalid" : ""
+                              }
+                              onChange={(e) =>
+                                updateExtraQualification(
+                                  qual.id,
+                                  "percentage",
+                                  e.target.value
+                                )
+                              }
+                            />
+                            {extraQualErrors[qual.id]?.percentage && (
+                              <div className="error-msg">
+                                {extraQualErrors[qual.id].percentage}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <hr className="section-divider" />
+
+                <div className="sub-section-title">Fee Details</div>
+                <div className="field-group">
+                  <span className="field-label">
+                    <span className="q-num">39.</span> Tuition Fees (₹){" "}
+                    <span className="req">*</span>
+                  </span>
+                  <div
+                    className={`pill-group pill-compact ${
+                      errors.tuitionFees ? "invalid-group" : ""
+                    }`}
+                  >
+                    {(
+                      [
+                        { value: "11000", label: "₹11,000" },
+                        { value: "3300", label: "₹3,300" },
+                        { value: "2200", label: "₹2,200" },
+                        { value: "1100", label: "₹1,100" },
+                        { value: "nil", label: "nil" },
+                      ] as const
+                    ).map((opt) => (
+                      <label key={opt.value} className="pill-option">
+                        <input
+                          type="radio"
+                          name="tuitionFees"
+                          checked={data.tuitionFees === opt.value}
+                          onChange={() => updateField("tuitionFees", opt.value)}
+                        />
+                        <span>{opt.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                  {errors.tuitionFees && (
+                    <div className="error-msg">{errors.tuitionFees}</div>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* TAB 5: OTHER DETAILS / IDs (40-42) */}
+            {currentTab === 4 && (
+              <section className="tab-panel active" role="tabpanel">
+                <div className="panel-header">
+                  <h2>Other Details &amp; IDs</h2>
+                  <p>Fields 40–42 · Government identity numbers</p>
+                </div>
+
+                <div className="field-group">
+                  <label htmlFor="aadhaar">
+                    <span className="q-num">40.</span> Aadhaar Number{" "}
+                    <span className="req">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    id="aadhaar"
+                    placeholder="XXXX - XXXX - XXXX"
+                    inputMode="numeric"
+                    maxLength={18}
+                    value={data.aadhaar}
+                    className={errors.aadhaar ? "invalid" : ""}
+                    onChange={(e) => handleDigits4x3("aadhaar", e.target.value)}
+                  />
+                  <span className="field-hint">
+                    12-digit Aadhaar number (auto-formatted)
+                  </span>
+                  {errors.aadhaar && <div className="error-msg">{errors.aadhaar}</div>}
+                </div>
+
+                <div className="field-group">
+                  <label htmlFor="apaarId">
+                    <span className="q-num">41.</span> APAAR ID (APPAR ID)
+                  </label>
+                  <input
+                    type="text"
+                    id="apaarId"
+                    placeholder="XXXX - XXXX - XXXX"
+                    inputMode="numeric"
+                    maxLength={18}
+                    value={data.apaarId}
+                    className={errors.apaarId ? "invalid" : ""}
+                    onChange={(e) => handleDigits4x3("apaarId", e.target.value)}
+                  />
+                  <span className="field-hint">
+                    12-digit Automated Permanent Academic Account Registry ID (if
+                    available)
+                  </span>
+                  {errors.apaarId && <div className="error-msg">{errors.apaarId}</div>}
+                </div>
+
+                <div className="field-group">
+                  <label htmlFor="voterCard">
+                    <span className="q-num">42.</span> Voter Card Number
+                  </label>
+                  <input
+                    type="text"
+                    id="voterCard"
+                    placeholder="e.g. ABC1234567 (if available)"
+                    maxLength={16}
+                    style={{ textTransform: "uppercase" }}
+                    value={data.voterCard}
+                    onChange={(e) => updateField("voterCard", e.target.value)}
+                  />
+                  <span className="field-hint">
+                    Optional · EPIC number if 18+ and registered
+                  </span>
+                </div>
+              </section>
+            )}
+
+            {/* TAB 6: REVIEW & CONFIRM */}
+            {currentTab === 5 && (
+              <section className="tab-panel active" role="tabpanel">
+                <div className="panel-header">
+                  <h2>Review &amp; Confirm</h2>
+                  <p>Please verify all details carefully before final submission</p>
+                </div>
+
+                {missingCount > 0 && (
+                  <div className="alert-banner">
+                    <strong>Some required fields are incomplete.</strong>{" "}
+                    <span>
+                      {missingCount} required field(s) still need to be filled. Tap
+                      &ldquo;Edit&rdquo; on any section to complete them.
+                    </span>
+                  </div>
+                )}
+
+                {submitError && (
+                  <div className="alert-banner error-banner">
+                    <strong>Submission Error:</strong> {submitError}
+                  </div>
+                )}
+
+                <ReviewSummary data={data} onEditTab={switchTab} />
+
+                <div className="declaration-box">
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={confirmDeclaration}
+                      onChange={(e) => setConfirmDeclaration(e.target.checked)}
+                    />
+                    <span>
+                      I hereby declare that all the details filled in this registration
+                      form are true and correct to the best of my knowledge.
+                    </span>
+                  </label>
+                  <div style={{ marginTop: "12px" }}>
+                    <button
+                      type="button"
+                      className="btn-outline btn-sm"
+                      onClick={() => window.print()}
+                    >
+                      Print / Preview PDF
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            <datalist id="states-list">
+              <option value="Punjab" />
+              <option value="Haryana" />
+              <option value="Rajasthan" />
+              <option value="Himachal Pradesh" />
+              <option value="Chandigarh" />
+              <option value="Delhi" />
+              <option value="Uttar Pradesh" />
+              <option value="Jammu and Kashmir" />
+              <option value="Uttarakhand" />
+            </datalist>
+          </form>
+        )}
+        </main>
+      </div>
+
+      {/* Photo Crop Modal */}
+      {rawPhotoForCrop && (
+        <PhotoCropModal
+          imageSrc={rawPhotoForCrop}
+          onCancel={() => {
+            setRawPhotoForCrop(null);
+            if (photoInputRef.current) photoInputRef.current.value = "";
+          }}
+          onApply={(cropped) => {
+            updateField("photoDataUrl", cropped);
+            setRawPhotoForCrop(null);
+            if (photoInputRef.current) photoInputRef.current.value = "";
+          }}
+        />
+      )}
+
+      {/* Fixed Full-Width Footer Bar */}
+      {!submittedRef && (
+        <footer className="bottom-bar">
+          <div className="bottom-bar-inner">
+            <button
+              type="button"
+              className="btn-outline"
+              disabled={currentTab === 0}
+              onClick={() => switchTab(currentTab - 1)}
+            >
+              ← Previous
+            </button>
+
+            <button
+              type="button"
+              className="btn-text btn-reset"
+              title="Reset form"
+              onClick={handleReset}
+            >
+              Reset
+            </button>
+
+            {currentTab < 5 ? (
+              <button type="button" className="btn-primary" onClick={handleNext}>
+                Next →
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn-success"
+                disabled={missingCount > 0 || !confirmDeclaration || submitting}
+                onClick={handleSubmit}
+              >
+                {submitting ? "Submitting..." : "Confirm & Submit"}
+              </button>
+            )}
+          </div>
+        </footer>
+      )}
+      </div>
+
+      {/* Dedicated Printable A4 PDF Layout (shown only on Print / Save PDF) */}
+      <PrintableForm data={data} referenceNo={submittedRef} />
+    </div>
+  );
+}
