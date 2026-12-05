@@ -2011,6 +2011,7 @@ body:has(.admin-page-wrapper) {
 
   .college-header,
   .workspace-layout,
+  .admin-main,
   .bottom-bar,
   .crop-modal-backdrop {
     display: none !important;
