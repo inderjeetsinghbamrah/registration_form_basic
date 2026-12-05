@@ -160,6 +160,7 @@ export const TAB_NAMES = [
 
 export const TAB_FIELDS: RegistrationField[][] = [
   [
+    "photoDataUrl",
     "academicYear",
     "batch",
     "courseName",
@@ -206,7 +207,6 @@ export const TAB_FIELDS: RegistrationField[][] = [
 ];
 
 export const OPTIONAL_FIELDS = new Set<RegistrationField>([
-  "photoDataUrl",
   "motherMobile",
   "otherQualification",
   "otherQualificationDetail",
@@ -419,6 +419,17 @@ export function validateField(
   }
 
   switch (name) {
+    case "photoDataUrl":
+      if (!val) return "Passport-size photo is required.";
+      if (
+        !val.startsWith("data:image/") &&
+        !val.startsWith("http") &&
+        !val.startsWith("uploads/")
+      ) {
+        return "Please upload a valid JPG, PNG, or WebP photo.";
+      }
+      return "";
+
     case "studentName":
     case "fatherName":
     case "motherName":

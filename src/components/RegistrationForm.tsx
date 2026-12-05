@@ -668,7 +668,9 @@ export function RegistrationForm() {
                   <p>Fields 1–8 · Basic course and admission information</p>
                 </div>
 
-                <div className="photo-card">
+                <div
+                  className={`photo-card ${errors.photoDataUrl ? "invalid-photo" : ""}`}
+                >
                   <div className="photo-preview">
                     {data.photoDataUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
@@ -677,13 +679,13 @@ export function RegistrationForm() {
                       <span className="photo-placeholder">
                         Passport
                         <br />
-                        Photo
+                        Photo *
                       </span>
                     )}
                   </div>
                   <div className="photo-actions">
                     <label htmlFor="studentPhoto" className="btn-outline btn-sm">
-                      {data.photoDataUrl ? "Change Photo" : "Upload Photo"}
+                      {data.photoDataUrl ? "Change Photo" : "Upload Photo *"}
                     </label>
                     <input
                       ref={photoInputRef}
@@ -715,8 +717,13 @@ export function RegistrationForm() {
                       </>
                     )}
                     <p className="field-hint">
-                      Auto-crops to passport size (Constrained or Free edit)
+                      Required · Auto-crops to passport size (Constrained or Free edit)
                     </p>
+                    {errors.photoDataUrl && (
+                      <div className="error-msg" style={{ width: "100%" }}>
+                        {errors.photoDataUrl}
+                      </div>
+                    )}
                   </div>
                 </div>
 

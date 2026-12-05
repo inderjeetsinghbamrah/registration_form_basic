@@ -337,6 +337,11 @@ body {
   margin-bottom: 18px;
 }
 
+.photo-card.invalid-photo {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
 .photo-preview {
   width: 78px;
   height: 94px;

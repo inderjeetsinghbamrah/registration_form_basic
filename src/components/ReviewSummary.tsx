@@ -76,6 +76,11 @@ function buildSections(data: RegistrationFormData): SummarySection[] {
       tab: 0,
       hasPhoto: true,
       items: [
+        {
+          label: "Passport Photo",
+          value: data.photoDataUrl ? "Uploaded" : "",
+          required: true,
+        },
         { label: "1. Academic Year", value: data.academicYear, required: true },
         { label: "Batch", value: data.batch, required: true },
         { label: "2. Course Name", value: data.courseName, required: true },
