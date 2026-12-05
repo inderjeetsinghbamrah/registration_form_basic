@@ -53,7 +53,7 @@ export function PrintableForm({
               GOVERNMENT POLYTECHNIC COLLEGE, BATHINDA
             </div>
             <div className="print-form-title">
-              STUDENT REGISTRATION FORM ({data.academicYear || "2026-2029"})
+              STUDENT REGISTRATION FORM ({data.academicYear || "—"})
             </div>
             <div className="print-course-line">
               Course: <strong>{data.courseName || "Architectural Assistantship"}</strong>

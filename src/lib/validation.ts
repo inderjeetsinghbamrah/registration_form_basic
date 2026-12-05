@@ -4,9 +4,18 @@ import type {
   RegistrationFormData,
 } from "@/types/registration";
 
+export function getCurrentAcademicYear(date: Date = new Date()): string {
+  const currentYear = date.getFullYear();
+  const month = date.getMonth(); // 0 = Jan, 5 = Jun, 6 = Jul, 11 = Dec
+  if (month >= 6) {
+    return `${currentYear}-${currentYear + 1}`;
+  }
+  return `${currentYear - 1}-${currentYear}`;
+}
+
 export const INITIAL_FORM_DATA: RegistrationFormData = {
   photoDataUrl: "",
-  academicYear: "2026-2029",
+  academicYear: "",
   courseName: "Architectural Assistantship",
   admissionType: "",
   classRollNumber: "",

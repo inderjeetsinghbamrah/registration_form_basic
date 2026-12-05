@@ -10,6 +10,7 @@ import {
   TAB_FIELDS,
   TAB_NAMES,
   formatDigits4x3,
+  getCurrentAcademicYear,
   validateAllExtraQualifications,
   validateExtraQualificationItem,
   validateField,
@@ -42,16 +43,24 @@ export function RegistrationForm() {
   const tabBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Restore draft from localStorage on mount (async to avoid hydration mismatch & cascading render)
+  // Restore draft from localStorage on mount and set dynamic academic year
   useEffect(() => {
     queueMicrotask(() => {
+      const dynamicAcademicYear = getCurrentAcademicYear();
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return;
+        if (!raw) {
+          setData((prev) => ({ ...prev, academicYear: dynamicAcademicYear }));
+          return;
+        }
         const parsed = JSON.parse(raw) as Partial<RegistrationFormData>;
-        setData((prev) => ({ ...prev, ...parsed }));
+        setData((prev) => ({
+          ...prev,
+          ...parsed,
+          academicYear: parsed.academicYear?.trim() || dynamicAcademicYear,
+        }));
       } catch {
-        // Ignore malformed draft
+        setData((prev) => ({ ...prev, academicYear: dynamicAcademicYear }));
       }
     });
   }, []);
@@ -249,7 +258,7 @@ export function RegistrationForm() {
 
   const handleReset = () => {
     if (!window.confirm("Clear all entered details and start over?")) return;
-    setData(INITIAL_FORM_DATA);
+    setData({ ...INITIAL_FORM_DATA, academicYear: getCurrentAcademicYear() });
     setErrors({});
     setExtraQualErrors({});
     setConfirmDeclaration(false);
@@ -357,7 +366,8 @@ export function RegistrationForm() {
               <div>
                 <h1>Government Polytechnic College, Bathinda</h1>
                 <p className="subtitle">
-                  Student Registration Form · Academic Year 2026–2029
+                  Student Registration Form · Academic Year{" "}
+                  {data.academicYear || "—"}
                 </p>
               </div>
             </div>
@@ -439,7 +449,10 @@ export function RegistrationForm() {
                   className="btn-text"
                   onClick={() => {
                     setSubmittedRef(null);
-                    setData(INITIAL_FORM_DATA);
+                    setData({
+                      ...INITIAL_FORM_DATA,
+                      academicYear: getCurrentAcademicYear(),
+                    });
                     setConfirmDeclaration(false);
                     switchTab(0);
                   }}
