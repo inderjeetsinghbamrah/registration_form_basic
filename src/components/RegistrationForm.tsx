@@ -27,6 +27,7 @@ import type {
   ExtraQualification,
   RegistrationField,
   RegistrationFormData,
+  RegistrationRecord,
 } from "@/types/registration";
 
 const STORAGE_KEY = "gpcb_student_reg_next_v1";
@@ -44,8 +45,16 @@ export function RegistrationForm() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
+  const [submittedAt, setSubmittedAt] = useState<string | null>(null);
   const [rawPhotoForCrop, setRawPhotoForCrop] = useState<string | null>(null);
   const [currentCalYear, setCurrentCalYear] = useState<number | null>(null);
+
+  // Reprint by Board Roll Number modal state
+  const [reprintOpen, setReprintOpen] = useState(false);
+  const [lookupRoll, setLookupRoll] = useState("");
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupError, setLookupError] = useState("");
+  const [lookupRecord, setLookupRecord] = useState<RegistrationRecord | null>(null);
 
   const tabBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -384,6 +393,7 @@ export function RegistrationForm() {
       });
       const json = (await res.json()) as {
         referenceNo?: string;
+        submittedAt?: string;
         error?: string;
         errors?: Partial<Record<RegistrationField, string>>;
       };
@@ -395,6 +405,7 @@ export function RegistrationForm() {
       }
 
       setSubmittedRef(json.referenceNo || "GPCB-2026-SAVED");
+      setSubmittedAt(json.submittedAt || null);
       localStorage.removeItem(STORAGE_KEY);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch {
@@ -415,6 +426,39 @@ export function RegistrationForm() {
     a.download = `${submittedRef || "registration"}.json`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleLookupSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLookupError("");
+    setLookupRecord(null);
+    const trimmed = lookupRoll.trim();
+    if (!trimmed) {
+      setLookupError("Please enter a Board Roll Number.");
+      return;
+    }
+
+    setLookupLoading(true);
+    try {
+      const res = await fetch("/api/registrations/lookup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ boardRollNumber: trimmed }),
+      });
+      const json = (await res.json()) as {
+        record?: RegistrationRecord;
+        error?: string;
+      };
+      if (!res.ok || !json.record) {
+        setLookupError(json.error || "Registration not found.");
+        return;
+      }
+      setLookupRecord(json.record);
+    } catch {
+      setLookupError("Network error while searching. Please try again.");
+    } finally {
+      setLookupLoading(false);
+    }
   };
 
   // Progress & tab completion
@@ -464,16 +508,28 @@ export function RegistrationForm() {
                 </p>
               </div>
             </div>
-            <div className="progress-wrap" aria-label="Form completion progress">
-              <div className="progress-meta">
-                <span>
-                  Step {currentTab + 1} of 6 · {TAB_NAMES[currentTab]}
-                </span>
-                <span>{progressPercent}% complete</span>
+            <div className="header-actions">
+              <div className="progress-wrap" aria-label="Form completion progress">
+                <div className="progress-meta">
+                  <span>
+                    Step {currentTab + 1} of 6 · {TAB_NAMES[currentTab]}
+                  </span>
+                  <span>{progressPercent}% complete</span>
+                </div>
+                <div className="progress-track">
+                  <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
+                </div>
               </div>
-              <div className="progress-track">
-                <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
-              </div>
+              <button
+                type="button"
+                className="header-reprint-btn"
+                onClick={() => {
+                  setLookupError("");
+                  setReprintOpen(true);
+                }}
+              >
+                Print Submitted Form
+              </button>
             </div>
           </div>
         </div>
@@ -2057,15 +2113,10 @@ export function RegistrationForm() {
                       form are true and correct to the best of my knowledge.
                     </span>
                   </label>
-                  <div style={{ marginTop: "12px" }}>
-                    <button
-                      type="button"
-                      className="btn-outline btn-sm"
-                      onClick={() => window.print()}
-                    >
-                      Print / Preview PDF
-                    </button>
-                  </div>
+                  <p className="field-hint" style={{ marginTop: "8px", marginBottom: 0 }}>
+                    You can print or save your official PDF form immediately after final
+                    submission.
+                  </p>
                 </div>
               </section>
             )}
@@ -2143,8 +2194,107 @@ export function RegistrationForm() {
       )}
       </div>
 
-      {/* Dedicated Printable A4 PDF Layout (shown only on Print / Save PDF) */}
-      <PrintableForm data={data} referenceNo={submittedRef} />
+      {/* Reprint Submitted Form by Board Roll Number Modal */}
+      {reprintOpen && (
+        <div
+          className="crop-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Print submitted registration form"
+        >
+          <div className="crop-modal">
+            <div className="crop-modal-head">
+              <h3>Print Submitted Form</h3>
+              <button
+                type="button"
+                className="btn-text btn-sm"
+                onClick={() => setReprintOpen(false)}
+              >
+                ✕ Close
+              </button>
+            </div>
+
+            <div className="reprint-body">
+              <p className="field-hint" style={{ marginTop: 0, marginBottom: "12px" }}>
+                Enter your <strong>Board Roll Number</strong> to retrieve and print your
+                submitted registration form.
+              </p>
+
+              <form onSubmit={handleLookupSubmit} className="reprint-search-row">
+                <input
+                  type="text"
+                  placeholder="Enter Board Roll Number (e.g. 261045012)"
+                  value={lookupRoll}
+                  onChange={(e) => setLookupRoll(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={lookupLoading}
+                >
+                  {lookupLoading ? "Searching..." : "Find Form"}
+                </button>
+              </form>
+
+              {lookupError && (
+                <div className="alert-banner error-banner" style={{ marginTop: "12px" }}>
+                  {lookupError}
+                </div>
+              )}
+
+              {lookupRecord && (
+                <div className="reprint-result-card">
+                  <div className="reprint-result-head">
+                    <div>
+                      <strong>{lookupRecord.studentName}</strong>
+                      <div className="field-hint" style={{ margin: 0 }}>
+                        Ref: {lookupRecord.referenceNo} · Board Roll:{" "}
+                        {lookupRecord.boardRollNumber}
+                      </div>
+                    </div>
+                    <span className="reprint-status-pill">Submitted</span>
+                  </div>
+                  <div className="reprint-meta-grid">
+                    <div>
+                      <span className="review-label">Course</span>
+                      <strong>{lookupRecord.courseName}</strong>
+                    </div>
+                    <div>
+                      <span className="review-label">Batch / Year</span>
+                      <strong>
+                        {lookupRecord.batch} ({lookupRecord.currentYear})
+                      </strong>
+                    </div>
+                  </div>
+                  <div style={{ marginTop: "14px", display: "flex", gap: "10px" }}>
+                    <button
+                      type="button"
+                      className="btn-success"
+                      style={{ flex: 1 }}
+                      onClick={() => window.print()}
+                    >
+                      Print / Save Official PDF
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Dedicated Printable A4 PDF Layout (ONLY available after final submission or lookup) */}
+      {(submittedRef || lookupRecord) && (
+        <PrintableForm
+          data={lookupRecord && reprintOpen ? lookupRecord : data}
+          referenceNo={
+            lookupRecord && reprintOpen ? lookupRecord.referenceNo : submittedRef
+          }
+          submittedAt={
+            lookupRecord && reprintOpen ? lookupRecord.submittedAt : submittedAt
+          }
+        />
+      )}
     </div>
   );
 }

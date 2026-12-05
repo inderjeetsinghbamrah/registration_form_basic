@@ -188,72 +188,118 @@ export async function saveRegistration(
   };
 }
 
+function mapRowToRecord(row: Record<string, unknown>, photoUrlOverride?: string): RegistrationRecord {
+  const submittedAtRaw = row.submitted_at;
+  const admissionDateRaw = row.admission_date;
+  const dobRaw = row.dob;
+
+  return {
+    referenceNo: String(row.reference_no || ""),
+    submittedAt:
+      submittedAtRaw instanceof Date
+        ? submittedAtRaw.toISOString()
+        : String(submittedAtRaw || ""),
+    photoDataUrl:
+      photoUrlOverride !== undefined
+        ? photoUrlOverride
+        : String(row.photo_data_url || ""),
+    academicYear: String(row.academic_year || ""),
+    batch: String(row.batch || ""),
+    courseName: String(row.course_name || ""),
+    admissionType: String(row.admission_type || "") as RegistrationFormData["admissionType"],
+    currentYear: String(row.current_year || ""),
+    semester: String(row.semester || ""),
+    classRollNumber: String(row.class_roll_number || ""),
+    boardRollNumber: String(row.board_roll_number || ""),
+    admissionDate:
+      admissionDateRaw instanceof Date
+        ? admissionDateRaw.toISOString().slice(0, 10)
+        : String(admissionDateRaw || ""),
+    counsellingRound: String(row.counselling_round || "") as RegistrationFormData["counsellingRound"],
+    feeCategory: String(row.fee_category || "") as RegistrationFormData["feeCategory"],
+    studentName: String(row.student_name || ""),
+    dob:
+      dobRaw instanceof Date
+        ? dobRaw.toISOString().slice(0, 10)
+        : String(dobRaw || ""),
+    fatherName: String(row.father_name || ""),
+    motherName: String(row.mother_name || ""),
+    gender: String(row.gender || "") as RegistrationFormData["gender"],
+    category: String(row.category || "") as RegistrationFormData["category"],
+    studentMobile: String(row.student_mobile || ""),
+    email: String(row.email || ""),
+    annualIncome: String(row.annual_income ?? ""),
+    occupation: String(row.occupation || ""),
+    fatherMobile: String(row.father_mobile || ""),
+    motherMobile: String(row.mother_mobile || ""),
+    region: String(row.region || "") as RegistrationFormData["region"],
+    addressLine1: String(row.address_line_1 || ""),
+    villageTown: String(row.village_town || ""),
+    tehsil: String(row.tehsil || ""),
+    district: String(row.district || ""),
+    state: String(row.state || ""),
+    pinCode: String(row.pin_code || ""),
+    schoolType: String(row.school_type || "") as RegistrationFormData["schoolType"],
+    board: String(row.board || "") as RegistrationFormData["board"],
+    otherBoardName: String(row.other_board_name || ""),
+    schoolName: String(row.school_name || ""),
+    schoolAddress: String(row.school_address || ""),
+    schoolDistrict: String(row.school_district || ""),
+    schoolState: String(row.school_state || ""),
+    schoolPinCode: String(row.school_pin_code || ""),
+    obtainedMarks: String(row.obtained_marks ?? ""),
+    totalMarks: String(row.total_marks ?? ""),
+    percentage: String(row.percentage ?? ""),
+    passingYear: String(row.passing_year ?? ""),
+    otherQualification: (row.other_qualification || "None") as RegistrationFormData["otherQualification"],
+    otherQualificationDetail: String(row.other_qualification_detail || ""),
+    extraQualifications: Array.isArray(row.extra_qualifications)
+      ? (row.extra_qualifications as RegistrationFormData["extraQualifications"])
+      : [],
+    tuitionFees: String(row.tuition_fees || "") as RegistrationFormData["tuitionFees"],
+    aadhaar: String(row.aadhaar || ""),
+    apaarId: String(row.apaar_id || ""),
+    voterCard: String(row.voter_card || ""),
+  };
+}
+
+async function resolveSignedPhotoUrl(storedPath: string): Promise<string> {
+  if (!storedPath || storedPath.startsWith("data:image/") || storedPath.startsWith("http")) {
+    return storedPath;
+  }
+  const slashIdx = storedPath.indexOf("/");
+  if (slashIdx <= 0) return "";
+  const bucket = storedPath.slice(0, slashIdx);
+  const filePath = storedPath.slice(slashIdx + 1);
+  const supabase = getSupabaseStorageAdmin();
+  if (!supabase) return "";
+  const { data } = await supabase.storage.from(bucket).createSignedUrl(filePath, 300);
+  return data?.signedUrl || "";
+}
+
+export async function findRegistrationByBoardRoll(
+  boardRollNumber: string
+): Promise<RegistrationRecord | null> {
+  const pool = getPgPool();
+  const { rows } = await pool.query(
+    `SELECT * FROM reg_form.student_registrations
+     WHERE LOWER(TRIM(board_roll_number)) = LOWER(TRIM($1))
+     ORDER BY submitted_at DESC
+     LIMIT 1`,
+    [boardRollNumber]
+  );
+
+  if (rows.length === 0) return null;
+  const row = rows[0] as Record<string, unknown>;
+  const photoUrl = await resolveSignedPhotoUrl(String(row.photo_data_url || ""));
+  return mapRowToRecord(row, photoUrl);
+}
+
 export async function listRegistrations(): Promise<RegistrationRecord[]> {
   const pool = getPgPool();
   const { rows } = await pool.query(
     `SELECT * FROM reg_form.student_registrations ORDER BY submitted_at DESC LIMIT 500`
   );
 
-  return rows.map((row) => ({
-    referenceNo: row.reference_no,
-    submittedAt:
-      row.submitted_at instanceof Date
-        ? row.submitted_at.toISOString()
-        : String(row.submitted_at),
-    photoDataUrl: row.photo_data_url || "",
-    academicYear: row.academic_year,
-    batch: row.batch || "",
-    courseName: row.course_name,
-    admissionType: row.admission_type,
-    currentYear: row.current_year || "",
-    semester: row.semester || "",
-    classRollNumber: row.class_roll_number,
-    boardRollNumber: row.board_roll_number,
-    admissionDate:
-      row.admission_date instanceof Date
-        ? row.admission_date.toISOString().slice(0, 10)
-        : String(row.admission_date),
-    counsellingRound: row.counselling_round,
-    feeCategory: row.fee_category,
-    studentName: row.student_name,
-    dob: row.dob instanceof Date ? row.dob.toISOString().slice(0, 10) : String(row.dob),
-    fatherName: row.father_name,
-    motherName: row.mother_name,
-    gender: row.gender,
-    category: row.category,
-    studentMobile: row.student_mobile,
-    email: row.email,
-    annualIncome: String(row.annual_income ?? ""),
-    occupation: row.occupation,
-    fatherMobile: row.father_mobile,
-    motherMobile: row.mother_mobile || "",
-    region: row.region,
-    addressLine1: row.address_line_1,
-    villageTown: row.village_town,
-    tehsil: row.tehsil,
-    district: row.district,
-    state: row.state,
-    pinCode: row.pin_code,
-    schoolType: row.school_type,
-    board: row.board,
-    otherBoardName: row.other_board_name || "",
-    schoolName: row.school_name,
-    schoolAddress: row.school_address,
-    schoolDistrict: row.school_district,
-    schoolState: row.school_state,
-    schoolPinCode: row.school_pin_code,
-    obtainedMarks: String(row.obtained_marks ?? ""),
-    totalMarks: String(row.total_marks ?? ""),
-    percentage: String(row.percentage ?? ""),
-    passingYear: String(row.passing_year ?? ""),
-    otherQualification: row.other_qualification || "None",
-    otherQualificationDetail: row.other_qualification_detail || "",
-    extraQualifications: Array.isArray(row.extra_qualifications)
-      ? row.extra_qualifications
-      : [],
-    tuitionFees: row.tuition_fees,
-    aadhaar: row.aadhaar,
-    apaarId: row.apaar_id || "",
-    voterCard: row.voter_card || "",
-  }));
+  return rows.map((row) => mapRowToRecord(row as Record<string, unknown>));
 }
