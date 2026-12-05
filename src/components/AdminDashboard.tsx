@@ -329,6 +329,7 @@ export function AdminDashboard() {
       return (
         s.studentName.toLowerCase().includes(q) ||
         s.boardRollNumber.toLowerCase().includes(q) ||
+        s.classRollNumber.toLowerCase().includes(q) ||
         s.referenceNo.toLowerCase().includes(q) ||
         s.studentMobile.includes(q) ||
         s.courseName.toLowerCase().includes(q)
@@ -916,8 +917,8 @@ export function AdminDashboard() {
                           <div>
                             <h3>{s.studentName}</h3>
                             <div className="field-hint" style={{ margin: 0 }}>
-                              Board Roll: <strong>{s.boardRollNumber}</strong> · Ref:{" "}
-                              <strong>{s.referenceNo}</strong>
+                              Class Roll: <strong>{s.classRollNumber || "—"}</strong> ·
+                              Board Roll: <strong>{s.boardRollNumber}</strong>
                             </div>
                           </div>
                         </div>
@@ -968,33 +969,62 @@ export function AdminDashboard() {
                       <div className="admin-student-actions">
                         <button
                           type="button"
-                          className="btn-outline btn-sm"
+                          className="icon-action-btn"
+                          data-tooltip="View / Print PDF"
+                          title="View / Print PDF"
+                          aria-label="View / Print PDF"
                           onClick={() => handlePrintStudent(s)}
                         >
-                          Print PDF
+                          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <polyline points="6 9 6 2 18 2 18 9" />
+                            <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+                            <rect x="6" y="14" width="12" height="8" />
+                          </svg>
                         </button>
                         <button
                           type="button"
-                          className="btn-outline btn-sm"
+                          className="icon-action-btn"
+                          data-tooltip="Edit Student Details"
+                          title="Edit Student Details"
+                          aria-label="Edit Student Details"
                           onClick={() => setEditStudent(s)}
                         >
-                          Edit
+                          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                            <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                          </svg>
                         </button>
                         {!s.isDisabled && (
                           <button
                             type="button"
-                            className="btn-outline btn-sm"
+                            className={`icon-action-btn ${s.canEdit ? "is-active-info" : ""}`}
+                            data-tooltip={s.canEdit ? "Lock Re-Edit" : "Unlock for Re-Edit"}
+                            title={s.canEdit ? "Lock Re-Edit" : "Unlock for Re-Edit"}
+                            aria-label={s.canEdit ? "Lock Re-Edit" : "Unlock for Re-Edit"}
                             disabled={busy}
                             onClick={() =>
                               handleAction(s.referenceNo, s.canEdit ? "lock" : "unlock")
                             }
                           >
-                            {s.canEdit ? "Lock Edit" : "Unlock Re-Edit"}
+                            {s.canEdit ? (
+                              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                              </svg>
+                            ) : (
+                              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                                <path d="M7 11V7a5 5 0 0 1 9.9-1" />
+                              </svg>
+                            )}
                           </button>
                         )}
                         <button
                           type="button"
-                          className="btn-outline btn-sm"
+                          className={`icon-action-btn ${s.isDisabled ? "is-active-ok" : ""}`}
+                          data-tooltip={s.isDisabled ? "Enable Student" : "Disable Student"}
+                          title={s.isDisabled ? "Enable Student" : "Disable Student"}
+                          aria-label={s.isDisabled ? "Enable Student" : "Disable Student"}
                           disabled={busy}
                           onClick={() =>
                             handleAction(
@@ -1003,15 +1033,33 @@ export function AdminDashboard() {
                             )
                           }
                         >
-                          {s.isDisabled ? "Enable" : "Disable"}
+                          {s.isDisabled ? (
+                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                              <polyline points="22 4 12 14.01 9 11.01" />
+                            </svg>
+                          ) : (
+                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <circle cx="12" cy="12" r="10" />
+                              <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
+                            </svg>
+                          )}
                         </button>
                         <button
                           type="button"
-                          className="btn-danger-outline btn-sm"
+                          className="icon-action-btn is-danger"
+                          data-tooltip="Delete Permanently"
+                          title="Delete Permanently"
+                          aria-label="Delete Permanently"
                           disabled={busy}
                           onClick={() => handleDelete(s)}
                         >
-                          Delete
+                          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <polyline points="3 6 5 6 21 6" />
+                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                            <line x1="10" y1="11" x2="10" y2="17" />
+                            <line x1="14" y1="11" x2="14" y2="17" />
+                          </svg>
                         </button>
                       </div>
                     </article>
@@ -1044,7 +1092,7 @@ export function AdminDashboard() {
                           <td>
                             <strong>{s.studentName}</strong>
                             <div className="field-hint" style={{ margin: 0 }}>
-                              {s.referenceNo}
+                              Class Roll: {s.classRollNumber || "—"}
                             </div>
                           </td>
                           <td>{s.boardRollNumber}</td>
@@ -1078,22 +1126,38 @@ export function AdminDashboard() {
                             <div className="table-action-btns">
                               <button
                                 type="button"
-                                className="btn-outline btn-xs"
+                                className="icon-action-btn icon-sm"
+                                data-tooltip="View / Print PDF"
+                                title="View / Print PDF"
+                                aria-label="View / Print PDF"
                                 onClick={() => handlePrintStudent(s)}
                               >
-                                PDF
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <polyline points="6 9 6 2 18 2 18 9" />
+                                  <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+                                  <rect x="6" y="14" width="12" height="8" />
+                                </svg>
                               </button>
                               <button
                                 type="button"
-                                className="btn-outline btn-xs"
+                                className="icon-action-btn icon-sm"
+                                data-tooltip="Edit Student Details"
+                                title="Edit Student Details"
+                                aria-label="Edit Student Details"
                                 onClick={() => setEditStudent(s)}
                               >
-                                Edit
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                                  <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                                </svg>
                               </button>
                               {!s.isDisabled && (
                                 <button
                                   type="button"
-                                  className="btn-outline btn-xs"
+                                  className={`icon-action-btn icon-sm ${s.canEdit ? "is-active-info" : ""}`}
+                                  data-tooltip={s.canEdit ? "Lock Re-Edit" : "Unlock for Re-Edit"}
+                                  title={s.canEdit ? "Lock Re-Edit" : "Unlock for Re-Edit"}
+                                  aria-label={s.canEdit ? "Lock Re-Edit" : "Unlock for Re-Edit"}
                                   disabled={busy}
                                   onClick={() =>
                                     handleAction(
@@ -1102,12 +1166,25 @@ export function AdminDashboard() {
                                     )
                                   }
                                 >
-                                  {s.canEdit ? "Lock" : "Unlock"}
+                                  {s.canEdit ? (
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                                      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                                    </svg>
+                                  ) : (
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                                      <path d="M7 11V7a5 5 0 0 1 9.9-1" />
+                                    </svg>
+                                  )}
                                 </button>
                               )}
                               <button
                                 type="button"
-                                className="btn-outline btn-xs"
+                                className={`icon-action-btn icon-sm ${s.isDisabled ? "is-active-ok" : ""}`}
+                                data-tooltip={s.isDisabled ? "Enable Student" : "Disable Student"}
+                                title={s.isDisabled ? "Enable Student" : "Disable Student"}
+                                aria-label={s.isDisabled ? "Enable Student" : "Disable Student"}
                                 disabled={busy}
                                 onClick={() =>
                                   handleAction(
@@ -1116,15 +1193,33 @@ export function AdminDashboard() {
                                   )
                                 }
                               >
-                                {s.isDisabled ? "Enable" : "Disable"}
+                                {s.isDisabled ? (
+                                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                                    <polyline points="22 4 12 14.01 9 11.01" />
+                                  </svg>
+                                ) : (
+                                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                    <circle cx="12" cy="12" r="10" />
+                                    <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
+                                  </svg>
+                                )}
                               </button>
                               <button
                                 type="button"
-                                className="btn-danger-outline btn-xs"
+                                className="icon-action-btn icon-sm is-danger"
+                                data-tooltip="Delete Permanently"
+                                title="Delete Permanently"
+                                aria-label="Delete Permanently"
                                 disabled={busy}
                                 onClick={() => handleDelete(s)}
                               >
-                                Del
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <polyline points="3 6 5 6 21 6" />
+                                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                                  <line x1="10" y1="11" x2="10" y2="17" />
+                                  <line x1="14" y1="11" x2="14" y2="17" />
+                                </svg>
                               </button>
                             </div>
                           </td>
