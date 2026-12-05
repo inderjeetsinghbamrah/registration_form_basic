@@ -92,30 +92,48 @@ export function PrintableForm({
               <strong>1. Academic Year:</strong> {data.academicYear || "—"}
             </td>
             <td>
-              <strong>2. Course Name:</strong> {data.courseName || "—"}
+              <strong>Batch:</strong> {data.batch || "—"}
             </td>
           </tr>
           <tr>
+            <td>
+              <strong>2. Course Name:</strong> {data.courseName || "—"}
+            </td>
             <td>
               <strong>3. Admission Type:</strong> {data.admissionType || "—"}
             </td>
+          </tr>
+          <tr>
+            <td>
+              <strong>Current Year:</strong> {data.currentYear || "—"}
+            </td>
+            <td>
+              <strong>Semester:</strong>{" "}
+              {data.courseName === "D-Pharmacy"
+                ? "Not Applicable (Annual)"
+                : data.semester
+                  ? `Semester ${data.semester}`
+                  : "—"}
+            </td>
+          </tr>
+          <tr>
             <td>
               <strong>4. Class Roll No.:</strong> {data.classRollNumber || "—"}
             </td>
-          </tr>
-          <tr>
             <td>
               <strong>5. Board Roll No.:</strong> {data.boardRollNumber || "—"}
             </td>
-            <td>
-              <strong>6. Admission Date:</strong> {data.admissionDate || "—"}
-            </td>
           </tr>
           <tr>
             <td>
-              <strong>7. Counselling Round:</strong> {data.counsellingRound || "—"}
+              <strong>6. Admission Date:</strong> {data.admissionDate || "—"}
             </td>
             <td>
+              <strong>7. Counselling Round:</strong> {data.counsellingRound || "—"}
+            </td>
+          </tr>
+          <tr>
+            <td colSpan={2}>
               <strong>8. Fee Category:</strong> {data.feeCategory || "—"}
             </td>
           </tr>

@@ -16,8 +16,11 @@ CREATE TABLE IF NOT EXISTS reg_form.student_registrations (
 
   -- 1-8: Admission Details
   academic_year VARCHAR(32) NOT NULL,
+  batch VARCHAR(16),
   course_name VARCHAR(120) NOT NULL,
   admission_type VARCHAR(32) NOT NULL,
+  current_year VARCHAR(16),
+  semester VARCHAR(16),
   class_roll_number VARCHAR(64) NOT NULL,
   board_roll_number VARCHAR(64) NOT NULL,
   admission_date DATE NOT NULL,

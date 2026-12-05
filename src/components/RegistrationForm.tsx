@@ -5,12 +5,17 @@ import { PhotoCropModal } from "@/components/PhotoCropModal";
 import { PrintableForm } from "@/components/PrintableForm";
 import { ReviewSummary, getMissingRequiredCount } from "@/components/ReviewSummary";
 import {
+  COURSE_OPTIONS,
   type ExtraQualificationErrors,
   INITIAL_FORM_DATA,
   TAB_FIELDS,
   TAB_NAMES,
   formatDigits4x3,
+  getBatchOptions,
   getCurrentAcademicYear,
+  getSemesterOptions,
+  getYearOptions,
+  isLateralEntryAllowed,
   validateAllExtraQualifications,
   validateExtraQualificationItem,
   validateField,
@@ -39,6 +44,7 @@ export function RegistrationForm() {
   const [submitError, setSubmitError] = useState("");
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
   const [rawPhotoForCrop, setRawPhotoForCrop] = useState<string | null>(null);
+  const [currentCalYear, setCurrentCalYear] = useState<number | null>(null);
 
   const tabBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -46,7 +52,9 @@ export function RegistrationForm() {
   // Restore draft from localStorage on mount and set dynamic academic year
   useEffect(() => {
     queueMicrotask(() => {
-      const dynamicAcademicYear = getCurrentAcademicYear();
+      const now = new Date();
+      setCurrentCalYear(now.getFullYear());
+      const dynamicAcademicYear = getCurrentAcademicYear(now);
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (!raw) {
@@ -57,7 +65,7 @@ export function RegistrationForm() {
         setData((prev) => ({
           ...prev,
           ...parsed,
-          academicYear: parsed.academicYear?.trim() || dynamicAcademicYear,
+          academicYear: dynamicAcademicYear,
         }));
       } catch {
         setData((prev) => ({ ...prev, academicYear: dynamicAcademicYear }));
@@ -76,7 +84,63 @@ export function RegistrationForm() {
 
   const updateField = (name: RegistrationField, value: string) => {
     setData((prev) => {
-      const next = { ...prev, [name]: value };
+      const next: RegistrationFormData = { ...prev, [name]: value };
+
+      // Enforce course / admissionType / year / semester rules
+      if (name === "courseName") {
+        if (!isLateralEntryAllowed(value) && next.admissionType === "Lateral Entry") {
+          next.admissionType = "Regular";
+        }
+        const validBatches = getBatchOptions(value);
+        if (!validBatches.includes(next.batch)) {
+          next.batch = "";
+        }
+        const validYears = getYearOptions(value, next.admissionType);
+        if (!validYears.includes(next.currentYear)) {
+          next.currentYear = "";
+        }
+        if (value === "D-Pharmacy") {
+          next.semester = "N/A";
+        } else {
+          if (next.semester === "N/A") next.semester = "";
+          const validSems = getSemesterOptions(
+            value,
+            next.admissionType,
+            next.currentYear
+          );
+          if (next.semester && !validSems.includes(next.semester)) {
+            next.semester = "";
+          }
+        }
+      }
+
+      if (name === "admissionType") {
+        const validYears = getYearOptions(next.courseName, value);
+        if (!validYears.includes(next.currentYear)) {
+          next.currentYear = "";
+        }
+        if (next.courseName !== "D-Pharmacy") {
+          const validSems = getSemesterOptions(
+            next.courseName,
+            value,
+            next.currentYear
+          );
+          if (next.semester && !validSems.includes(next.semester)) {
+            next.semester = "";
+          }
+        }
+      }
+
+      if (name === "currentYear" && next.courseName !== "D-Pharmacy") {
+        const validSems = getSemesterOptions(
+          next.courseName,
+          next.admissionType,
+          value
+        );
+        if (next.semester && !validSems.includes(next.semester)) {
+          next.semester = "";
+        }
+      }
 
       // Auto-calculate percentage when marks change unless manually overridden
       if ((name === "obtainedMarks" || name === "totalMarks") && !percentageManuallyEdited) {
@@ -90,6 +154,16 @@ export function RegistrationForm() {
       const err = validateField(name, next);
       setErrors((prevErr) => {
         const updated = { ...prevErr, [name]: err };
+        if (name === "courseName" || name === "admissionType" || name === "currentYear") {
+          updated.admissionType = next.admissionType
+            ? validateField("admissionType", next)
+            : "";
+          updated.batch = next.batch ? validateField("batch", next) : "";
+          updated.currentYear = next.currentYear
+            ? validateField("currentYear", next)
+            : "";
+          updated.semester = next.semester ? validateField("semester", next) : "";
+        }
         if (name === "obtainedMarks" || name === "totalMarks") {
           updated.obtainedMarks = validateField("obtainedMarks", next);
           updated.totalMarks = validateField("totalMarks", next);
@@ -334,6 +408,8 @@ export function RegistrationForm() {
         (f) =>
           f !== "motherMobile" &&
           f !== "apaarId" &&
+          f !== "voterCard" &&
+          (f !== "semester" || data.courseName !== "D-Pharmacy") &&
           (f !== "otherBoardName" || data.board === "Other")
       );
     const filled = reqFields.filter((f) => Boolean(String(data[f] || "").trim())).length;
@@ -525,7 +601,7 @@ export function RegistrationForm() {
                   </div>
                 </div>
 
-                <div className="grid-2">
+                <div className="grid-3">
                   <div className="field-group">
                     <label htmlFor="academicYear">
                       <span className="q-num">1.</span> Academic Year{" "}
@@ -535,12 +611,31 @@ export function RegistrationForm() {
                       type="text"
                       id="academicYear"
                       value={data.academicYear}
-                      className={errors.academicYear ? "invalid" : ""}
-                      onChange={(e) => updateField("academicYear", e.target.value)}
+                      readOnly
+                      aria-readonly="true"
+                      className="input-readonly"
                     />
-                    {errors.academicYear && (
-                      <div className="error-msg">{errors.academicYear}</div>
-                    )}
+                    <span className="field-hint">Auto-calculated (read-only)</span>
+                  </div>
+
+                  <div className="field-group">
+                    <label htmlFor="batch">
+                      Batch <span className="req">*</span>
+                    </label>
+                    <select
+                      id="batch"
+                      value={data.batch}
+                      className={errors.batch ? "invalid" : ""}
+                      onChange={(e) => updateField("batch", e.target.value)}
+                    >
+                      <option value="">Select Batch</option>
+                      {getBatchOptions(data.courseName, currentCalYear).map((b) => (
+                        <option key={b} value={b}>
+                          {b}
+                        </option>
+                      ))}
+                    </select>
+                    {errors.batch && <div className="error-msg">{errors.batch}</div>}
                   </div>
 
                   <div className="field-group">
@@ -548,42 +643,119 @@ export function RegistrationForm() {
                       <span className="q-num">2.</span> Course Name{" "}
                       <span className="req">*</span>
                     </label>
-                    <input
-                      type="text"
+                    <select
                       id="courseName"
                       value={data.courseName}
                       className={errors.courseName ? "invalid" : ""}
                       onChange={(e) => updateField("courseName", e.target.value)}
-                    />
+                    >
+                      {COURSE_OPTIONS.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
                     {errors.courseName && (
                       <div className="error-msg">{errors.courseName}</div>
                     )}
                   </div>
                 </div>
 
-                <div className="field-group">
-                  <span className="field-label">
-                    <span className="q-num">3.</span> Admission Type{" "}
-                    <span className="req">*</span>
-                  </span>
-                  <div
-                    className={`pill-group ${errors.admissionType ? "invalid-group" : ""}`}
-                  >
-                    {(["Regular", "Lateral Entry"] as const).map((opt) => (
-                      <label key={opt} className="pill-option">
-                        <input
-                          type="radio"
-                          name="admissionType"
-                          checked={data.admissionType === opt}
-                          onChange={() => updateField("admissionType", opt)}
-                        />
-                        <span>{opt}</span>
-                      </label>
-                    ))}
+                <div className="grid-3">
+                  <div className="field-group">
+                    <span className="field-label">
+                      <span className="q-num">3.</span> Admission Type{" "}
+                      <span className="req">*</span>
+                    </span>
+                    <div
+                      className={`pill-group ${errors.admissionType ? "invalid-group" : ""}`}
+                    >
+                      {(["Regular", "Lateral Entry"] as const).map((opt) => {
+                        const disabled =
+                          opt === "Lateral Entry" &&
+                          !isLateralEntryAllowed(data.courseName);
+                        return (
+                          <label key={opt} className="pill-option">
+                            <input
+                              type="radio"
+                              name="admissionType"
+                              disabled={disabled}
+                              checked={data.admissionType === opt}
+                              onChange={() => updateField("admissionType", opt)}
+                            />
+                            <span>{opt}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    {!isLateralEntryAllowed(data.courseName) && (
+                      <span className="field-hint">
+                        Lateral Entry not applicable for {data.courseName}
+                      </span>
+                    )}
+                    {errors.admissionType && (
+                      <div className="error-msg">{errors.admissionType}</div>
+                    )}
                   </div>
-                  {errors.admissionType && (
-                    <div className="error-msg">{errors.admissionType}</div>
-                  )}
+
+                  <div className="field-group">
+                    <label htmlFor="currentYear">
+                      Current Year <span className="req">*</span>
+                    </label>
+                    <select
+                      id="currentYear"
+                      value={data.currentYear}
+                      className={errors.currentYear ? "invalid" : ""}
+                      onChange={(e) => updateField("currentYear", e.target.value)}
+                    >
+                      <option value="">Select Year</option>
+                      {getYearOptions(data.courseName, data.admissionType).map((yr) => (
+                        <option key={yr} value={yr}>
+                          {yr}
+                        </option>
+                      ))}
+                    </select>
+                    {errors.currentYear && (
+                      <div className="error-msg">{errors.currentYear}</div>
+                    )}
+                  </div>
+
+                  <div className="field-group">
+                    <label htmlFor="semester">
+                      Semester{" "}
+                      {data.courseName !== "D-Pharmacy" && <span className="req">*</span>}
+                    </label>
+                    {data.courseName === "D-Pharmacy" ? (
+                      <input
+                        type="text"
+                        id="semester"
+                        value="Not Applicable (Annual)"
+                        readOnly
+                        className="input-readonly"
+                      />
+                    ) : (
+                      <select
+                        id="semester"
+                        value={data.semester}
+                        className={errors.semester ? "invalid" : ""}
+                        onChange={(e) => updateField("semester", e.target.value)}
+                      >
+                        <option value="">Select Semester</option>
+                        {getSemesterOptions(
+                          data.courseName,
+                          data.admissionType,
+                          data.currentYear
+                        ).map((sem) => (
+                          <option key={sem} value={sem}>
+                            Semester {sem}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {errors.semester && (
+                      <div className="error-msg">{errors.semester}</div>
+                    )}
+                  </div>
                 </div>
 
                 <div className="grid-2">

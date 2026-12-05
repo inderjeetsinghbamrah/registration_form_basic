@@ -77,8 +77,20 @@ function buildSections(data: RegistrationFormData): SummarySection[] {
       hasPhoto: true,
       items: [
         { label: "1. Academic Year", value: data.academicYear, required: true },
+        { label: "Batch", value: data.batch, required: true },
         { label: "2. Course Name", value: data.courseName, required: true },
         { label: "3. Admission Type", value: data.admissionType, required: true },
+        { label: "Current Year", value: data.currentYear, required: true },
+        {
+          label: "Semester",
+          value:
+            data.courseName === "D-Pharmacy"
+              ? "Not Applicable (Annual System)"
+              : data.semester
+                ? `Semester ${data.semester}`
+                : "",
+          required: data.courseName !== "D-Pharmacy",
+        },
         { label: "4. Class Roll Number", value: data.classRollNumber, required: true },
         { label: "5. Board Roll Number", value: data.boardRollNumber, required: true },
         { label: "6. Admission Date", value: data.admissionDate, required: true },

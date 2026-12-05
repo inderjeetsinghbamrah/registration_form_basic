@@ -4,6 +4,18 @@ import type {
   RegistrationFormData,
 } from "@/types/registration";
 
+export const COURSE_OPTIONS = [
+  "Architectural Assistantship",
+  "Civil Engineering",
+  "Computer Science and Engineering",
+  "Electrical Engineering",
+  "Electronics and Communication Engineering",
+  "Information Technology",
+  "Mechanical Engineering",
+  "Mechanical Engineering (Production)",
+  "D-Pharmacy",
+] as const;
+
 export function getCurrentAcademicYear(date: Date = new Date()): string {
   const currentYear = date.getFullYear();
   const month = date.getMonth(); // 0 = Jan, 5 = Jun, 6 = Jul, 11 = Dec
@@ -13,11 +25,69 @@ export function getCurrentAcademicYear(date: Date = new Date()): string {
   return `${currentYear - 1}-${currentYear}`;
 }
 
+export function getBatchOptions(
+  courseName: string,
+  year?: number | null
+): string[] {
+  if (year === null) return [];
+  const y = typeof year === "number" ? year : new Date().getFullYear();
+  if (courseName === "D-Pharmacy") {
+    // 2-year annual diploma batches
+    return [`${y - 1}-${y + 1}`, `${y}-${y + 2}`];
+  }
+  // 3-year diploma batches (e.g., for 2026: 2024-2027, 2025-2028, 2026-2029)
+  return [`${y - 2}-${y + 1}`, `${y - 1}-${y + 2}`, `${y}-${y + 3}`];
+}
+
+export function isLateralEntryAllowed(courseName: string): boolean {
+  return (
+    courseName !== "Architectural Assistantship" && courseName !== "D-Pharmacy"
+  );
+}
+
+export function getYearOptions(
+  courseName: string,
+  admissionType: string
+): string[] {
+  if (courseName === "D-Pharmacy") {
+    return ["1st Year", "2nd Year"];
+  }
+  if (admissionType === "Lateral Entry") {
+    return ["2nd Year", "3rd Year"];
+  }
+  return ["1st Year", "2nd Year", "3rd Year"];
+}
+
+export function getSemesterOptions(
+  courseName: string,
+  admissionType: string,
+  currentYear: string
+): string[] {
+  if (courseName === "D-Pharmacy") {
+    return [];
+  }
+  if (currentYear === "1st Year") {
+    return admissionType === "Lateral Entry" ? [] : ["1", "2"];
+  }
+  if (currentYear === "2nd Year") {
+    return ["3", "4"];
+  }
+  if (currentYear === "3rd Year") {
+    return ["5", "6"];
+  }
+  return admissionType === "Lateral Entry"
+    ? ["3", "4", "5", "6"]
+    : ["1", "2", "3", "4", "5", "6"];
+}
+
 export const INITIAL_FORM_DATA: RegistrationFormData = {
   photoDataUrl: "",
   academicYear: "",
+  batch: "",
   courseName: "Architectural Assistantship",
   admissionType: "",
+  currentYear: "",
+  semester: "",
   classRollNumber: "",
   boardRollNumber: "",
   admissionDate: "",
@@ -75,8 +145,11 @@ export const TAB_NAMES = [
 export const TAB_FIELDS: RegistrationField[][] = [
   [
     "academicYear",
+    "batch",
     "courseName",
     "admissionType",
+    "currentYear",
+    "semester",
     "classRollNumber",
     "boardRollNumber",
     "admissionDate",
@@ -126,6 +199,7 @@ export const OPTIONAL_FIELDS = new Set<RegistrationField>([
 ]);
 
 const ALLOWED_ENUMS: Partial<Record<RegistrationField, readonly string[]>> = {
+  courseName: COURSE_OPTIONS,
   admissionType: ["Regular", "Lateral Entry"],
   counsellingRound: ["1", "2", "3"],
   feeCategory: ["Full Fees", "CM Scholarship", "PM Scholarship", "Fee Waiver"],
@@ -261,6 +335,49 @@ export function validateField(
   if (allowed) {
     if (!val) return "Please select an option.";
     if (!allowed.includes(val)) return "Invalid selection.";
+    if (
+      name === "admissionType" &&
+      val === "Lateral Entry" &&
+      !isLateralEntryAllowed(data.courseName)
+    ) {
+      return `Lateral Entry is not applicable for ${data.courseName}.`;
+    }
+    return "";
+  }
+
+  if (name === "batch") {
+    if (!val) return "Please select a batch.";
+    const validBatches = getBatchOptions(data.courseName);
+    if (!validBatches.includes(val)) {
+      return "Please select a valid batch for this course.";
+    }
+    return "";
+  }
+
+  if (name === "currentYear") {
+    if (!val) return "Please select current year.";
+    const validYears = getYearOptions(data.courseName, data.admissionType);
+    if (!validYears.includes(val)) {
+      return `Invalid year for ${data.courseName || "selected course"} (${
+        data.admissionType || "Regular"
+      }).`;
+    }
+    return "";
+  }
+
+  if (name === "semester") {
+    if (data.courseName === "D-Pharmacy") {
+      return "";
+    }
+    if (!val) return "Please select semester.";
+    const validSemesters = getSemesterOptions(
+      data.courseName,
+      data.admissionType,
+      data.currentYear
+    );
+    if (!validSemesters.includes(val)) {
+      return "Selected semester does not match the current year / admission type.";
+    }
     return "";
   }
 

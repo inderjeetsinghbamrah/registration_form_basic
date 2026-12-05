@@ -17,8 +17,11 @@ export interface RegistrationFormData {
 
   // 1-8: Admission Details
   academicYear: string;
+  batch: string;
   courseName: string;
   admissionType: "Regular" | "Lateral Entry" | "";
+  currentYear: string;
+  semester: string;
   classRollNumber: string;
   boardRollNumber: string;
   admissionDate: string;

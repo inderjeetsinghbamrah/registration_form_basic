@@ -95,7 +95,8 @@ export async function saveRegistration(
   const query = `
     INSERT INTO reg_form.student_registrations (
       reference_no, submitted_at, photo_data_url,
-      academic_year, course_name, admission_type, class_roll_number, board_roll_number,
+      academic_year, batch, course_name, admission_type, current_year, semester,
+      class_roll_number, board_roll_number,
       admission_date, counselling_round, fee_category,
       student_name, dob, father_name, mother_name, gender, category,
       student_mobile, email, annual_income, occupation, father_mobile, mother_mobile,
@@ -107,16 +108,17 @@ export async function saveRegistration(
       aadhaar, apaar_id, voter_card
     ) VALUES (
       $1, $2, $3,
-      $4, $5, $6, $7, $8,
-      $9, $10, $11,
-      $12, $13, $14, $15, $16, $17,
-      $18, $19, $20, $21, $22, $23,
-      $24, $25, $26, $27, $28, $29, $30,
-      $31, $32, $33, $34, $35,
-      $36, $37, $38,
-      $39, $40, $41, $42,
-      $43, $44, $45, $46,
-      $47, $48, $49
+      $4, $5, $6, $7, $8, $9,
+      $10, $11,
+      $12, $13, $14,
+      $15, $16, $17, $18, $19, $20,
+      $21, $22, $23, $24, $25, $26,
+      $27, $28, $29, $30, $31, $32, $33,
+      $34, $35, $36, $37, $38,
+      $39, $40, $41,
+      $42, $43, $44, $45,
+      $46, $47, $48, $49,
+      $50, $51, $52
     )
   `;
 
@@ -125,8 +127,11 @@ export async function saveRegistration(
     submittedAt,
     storedPhotoPath || null,
     data.academicYear.trim(),
+    data.batch.trim(),
     data.courseName.trim(),
     data.admissionType,
+    data.currentYear.trim(),
+    data.courseName === "D-Pharmacy" ? "N/A" : data.semester.trim(),
     data.classRollNumber.trim(),
     data.boardRollNumber.trim(),
     data.admissionDate,
@@ -197,8 +202,11 @@ export async function listRegistrations(): Promise<RegistrationRecord[]> {
         : String(row.submitted_at),
     photoDataUrl: row.photo_data_url || "",
     academicYear: row.academic_year,
+    batch: row.batch || "",
     courseName: row.course_name,
     admissionType: row.admission_type,
+    currentYear: row.current_year || "",
+    semester: row.semester || "",
     classRollNumber: row.class_roll_number,
     boardRollNumber: row.board_roll_number,
     admissionDate:
