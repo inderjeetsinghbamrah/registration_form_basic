@@ -1143,9 +1143,25 @@ export function AdminDashboard() {
                           className={s.isDisabled ? "row-disabled" : ""}
                         >
                           <td>
-                            <strong>{s.studentName}</strong>
-                            <div className="field-hint" style={{ margin: 0 }}>
-                              {s.classRollNumber || "—"}
+                            <div className="admin-student-identity">
+                              {s.photoDataUrl ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={s.photoDataUrl}
+                                  alt={s.studentName}
+                                  className="admin-table-avatar"
+                                />
+                              ) : (
+                                <div className="admin-table-avatar admin-avatar-fallback">
+                                  {s.studentName.slice(0, 2).toUpperCase()}
+                                </div>
+                              )}
+                              <div>
+                                <strong>{s.studentName}</strong>
+                                <div className="field-hint" style={{ margin: 0 }}>
+                                  {s.classRollNumber || "—"}
+                                </div>
+                              </div>
                             </div>
                           </td>
                           <td>{s.boardRollNumber}</td>

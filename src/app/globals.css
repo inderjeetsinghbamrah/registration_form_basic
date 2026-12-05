@@ -1280,6 +1280,15 @@ body:has(.admin-page-wrapper) {
   flex-shrink: 0;
 }
 
+.admin-table-avatar {
+  width: 36px;
+  height: 42px;
+  border-radius: 5px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
 .admin-avatar-fallback {
   display: flex;
   align-items: center;
