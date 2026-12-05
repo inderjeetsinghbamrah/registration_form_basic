@@ -185,11 +185,23 @@ export function AdminDashboard() {
         body: JSON.stringify({ step: "totp", preAuthToken, code: totpCode }),
       });
       const json = (await res.json()) as {
+        step?: string;
+        preAuthToken?: string;
         authenticated?: boolean;
         session?: SessionInfo;
         error?: string;
       };
-      if (!res.ok || !json.authenticated || !json.session) {
+      if (!res.ok) {
+        setLoginError(json.error || "Invalid authenticator code.");
+        return;
+      }
+      if (json.step === "password_reset_required" && json.preAuthToken) {
+        setPreAuthToken(json.preAuthToken);
+        setLoginStep("reset_password");
+        setTotpCode("");
+        return;
+      }
+      if (!json.authenticated || !json.session) {
         setLoginError(json.error || "Invalid authenticator code.");
         return;
       }

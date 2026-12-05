@@ -802,6 +802,51 @@ export async function completeInchargePasswordReset(
   return (rowCount ?? 0) > 0;
 }
 
+// --- Superadmin Accounts (Database-backed) ---
+export async function findSuperadminForLogin(email: string): Promise<{
+  id: number;
+  email: string;
+  fullName: string;
+  passwordHash: string;
+  totpSecret: string;
+  mustResetPassword: boolean;
+  isActive: boolean;
+} | null> {
+  const pool = getPgPool();
+  const { rows } = await pool.query(
+    `SELECT id, email, full_name, password_hash, totp_secret, must_reset_password, is_active
+     FROM reg_form.superadmins
+     WHERE LOWER(email) = LOWER($1)
+     LIMIT 1`,
+    [email.trim()]
+  );
+  if (rows.length === 0) return null;
+  const r = rows[0];
+  return {
+    id: Number(r.id),
+    email: String(r.email),
+    fullName: String(r.full_name || "Superadmin"),
+    passwordHash: String(r.password_hash),
+    totpSecret: String(r.totp_secret),
+    mustResetPassword: Boolean(r.must_reset_password),
+    isActive: Boolean(r.is_active),
+  };
+}
+
+export async function completeSuperadminPasswordReset(
+  email: string,
+  newPasswordHash: string
+): Promise<boolean> {
+  const pool = getPgPool();
+  const { rowCount } = await pool.query(
+    `UPDATE reg_form.superadmins
+     SET password_hash = $2, must_reset_password = FALSE
+     WHERE LOWER(email) = LOWER($1)`,
+    [email.trim(), newPasswordHash]
+  );
+  return (rowCount ?? 0) > 0;
+}
+
 export async function deleteClassIncharge(id: number): Promise<boolean> {
   const pool = getPgPool();
   const { rowCount } = await pool.query(

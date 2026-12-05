@@ -9,12 +9,13 @@ import {
   hashPassword,
   verifyPasswordHash,
   verifyPreAuthToken,
-  verifySuperadminPassword,
-  verifyTotpCode,
+  verifyTotpCodeWithSecret,
 } from "@/lib/adminAuth";
 import {
   completeInchargePasswordReset,
+  completeSuperadminPasswordReset,
   findClassInchargeForLogin,
+  findSuperadminForLogin,
 } from "@/lib/db";
 
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
@@ -44,10 +45,15 @@ export async function GET() {
   if (!session) {
     return NextResponse.json({ authenticated: false }, { status: 200 });
   }
+  let totpQrUrl: string | undefined;
+  if (session.role === "superadmin") {
+    const sa = await findSuperadminForLogin(session.username);
+    totpQrUrl = sa ? getTotpQrUrl(sa.totpSecret, sa.email) : getTotpQrUrl();
+  }
   return NextResponse.json({
     authenticated: true,
     session,
-    totpQrUrl: session.role === "superadmin" ? getTotpQrUrl() : undefined,
+    totpQrUrl,
   });
 }
 
@@ -74,9 +80,16 @@ export async function POST(request: Request) {
       const username = String(body.username || "");
       const password = String(body.password || "");
 
-      // 1. Check Superadmin (requires Tier 2 TOTP)
-      if (verifySuperadminPassword(username, password)) {
-        const preAuthToken = createPreAuthToken(username.trim().toLowerCase());
+      // 1. Check Superadmin in database (requires Tier 2 TOTP)
+      const superadmin = await findSuperadminForLogin(username);
+      if (superadmin && verifyPasswordHash(password, superadmin.passwordHash)) {
+        if (!superadmin.isActive) {
+          return NextResponse.json(
+            { error: "This Superadmin account is disabled." },
+            { status: 403 }
+          );
+        }
+        const preAuthToken = createPreAuthToken(superadmin.email);
         return NextResponse.json({ step: "totp_required", preAuthToken });
       }
 
@@ -133,16 +146,25 @@ export async function POST(request: Request) {
           { status: 401 }
         );
       }
-      if (!verifyTotpCode(String(body.code || ""))) {
+      const superadmin = await findSuperadminForLogin(preAuth.u);
+      if (!superadmin || !verifyTotpCodeWithSecret(String(body.code || ""), superadmin.totpSecret)) {
         return NextResponse.json(
           { error: "Invalid 6-digit authenticator code." },
           { status: 401 }
         );
       }
 
+      if (superadmin.mustResetPassword) {
+        const resetToken = createPreAuthToken(`sa:${superadmin.email}`);
+        return NextResponse.json({
+          step: "password_reset_required",
+          preAuthToken: resetToken,
+        });
+      }
+
       const session = {
-        username: preAuth.u,
-        fullName: "Superadmin",
+        username: superadmin.email,
+        fullName: superadmin.fullName,
         role: "superadmin" as const,
         assignedClasses: [],
       };
@@ -183,6 +205,34 @@ export async function POST(request: Request) {
           { error: "New password cannot be the default password." },
           { status: 400 }
         );
+      }
+
+      if (preAuth.u.startsWith("sa:")) {
+        const email = preAuth.u.slice(3);
+        const sa = await findSuperadminForLogin(email);
+        if (!sa || !sa.isActive) {
+          return NextResponse.json(
+            { error: "Superadmin account not found or disabled." },
+            { status: 403 }
+          );
+        }
+        await completeSuperadminPasswordReset(sa.email, hashPassword(newPassword));
+        const session = {
+          username: sa.email,
+          fullName: sa.fullName,
+          role: "superadmin" as const,
+          assignedClasses: [],
+        };
+        const sessionToken = createSessionToken(session);
+        const response = NextResponse.json({ authenticated: true, session });
+        response.cookies.set(ADMIN_COOKIE_NAME, sessionToken, {
+          httpOnly: true,
+          sameSite: "lax",
+          secure: process.env.NODE_ENV === "production",
+          path: "/",
+          maxAge: 8 * 60 * 60,
+        });
+        return response;
       }
 
       const incharge = await findClassInchargeForLogin(preAuth.u);

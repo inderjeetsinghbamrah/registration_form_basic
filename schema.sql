@@ -98,3 +98,19 @@ CREATE TABLE IF NOT EXISTS reg_form.class_incharges (
 ALTER TABLE reg_form.class_incharges ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE reg_form.class_incharges FROM PUBLIC, anon, authenticated;
 
+-- Superadmin accounts stored securely in database (salted scrypt password hash + TOTP secret)
+CREATE TABLE IF NOT EXISTS reg_form.superadmins (
+  id BIGSERIAL PRIMARY KEY,
+  email VARCHAR(120) NOT NULL UNIQUE,
+  full_name VARCHAR(120) NOT NULL DEFAULT 'Superadmin',
+  password_hash TEXT NOT NULL,
+  totp_secret VARCHAR(64) NOT NULL,
+  must_reset_password BOOLEAN NOT NULL DEFAULT FALSE,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE reg_form.superadmins ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE reg_form.superadmins FROM PUBLIC, anon, authenticated;
+
+

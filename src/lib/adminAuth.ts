@@ -121,19 +121,26 @@ export function generateTotpCode(secretBase32: string, counterOffset = 0): strin
   return String(code % 1_000_000).padStart(6, "0");
 }
 
-export function verifyTotpCode(inputCode: string): boolean {
-  const secret = process.env.SUPERADMIN_TOTP_SECRET;
-  if (!secret) return false;
+export function verifyTotpCodeWithSecret(
+  inputCode: string,
+  secretBase32: string
+): boolean {
+  if (!secretBase32) return false;
   const clean = inputCode.replace(/\s+/g, "");
   if (!/^\d{6}$/.test(clean)) return false;
 
   for (const offset of [-1, 0, 1]) {
-    const expected = generateTotpCode(secret, offset);
+    const expected = generateTotpCode(secretBase32, offset);
     if (timingSafeEqualStr(clean, expected)) {
       return true;
     }
   }
   return false;
+}
+
+export function verifyTotpCode(inputCode: string): boolean {
+  const secret = process.env.SUPERADMIN_TOTP_SECRET || "";
+  return verifyTotpCodeWithSecret(inputCode, secret);
 }
 
 export const DEFAULT_INCHARGE_PASSWORD =
@@ -203,9 +210,10 @@ export function canAccessStudent(
   );
 }
 
-export function getTotpQrUrl(): string {
-  const secret = process.env.SUPERADMIN_TOTP_SECRET || "";
-  const user = process.env.SUPERADMIN_USERNAME || "inderjeetsinghit@gmail.com";
+export function getTotpQrUrl(secretOverride?: string, emailOverride?: string): string {
+  const secret = secretOverride || process.env.SUPERADMIN_TOTP_SECRET || "";
+  const user =
+    emailOverride || process.env.SUPERADMIN_USERNAME || "inderjeetsinghit@gmail.com";
   const issuer = "GPCB-Registration-Admin";
   const otpauth = `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(
     user
