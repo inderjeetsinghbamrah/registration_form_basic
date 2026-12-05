@@ -5,6 +5,7 @@ import Link from "next/link";
 import { PhotoCropModal } from "@/components/PhotoCropModal";
 import { PrintableForm } from "@/components/PrintableForm";
 import { ReviewSummary, getMissingRequiredCount } from "@/components/ReviewSummary";
+import { useToast } from "@/components/ToastProvider";
 import {
   COURSE_OPTIONS,
   type ExtraQualificationErrors,
@@ -62,6 +63,7 @@ export function RegistrationForm() {
   const [existingRecord, setExistingRecord] = useState<RegistrationRecord | null>(null);
   const [rollDisabledMsg, setRollDisabledMsg] = useState("");
   const [editingUnlockedRef, setEditingUnlockedRef] = useState<string | null>(null);
+  const { showToast } = useToast();
 
   const tabBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -377,17 +379,31 @@ export function RegistrationForm() {
       });
       if (res.status === 403) {
         const errJson = (await res.json()) as { error?: string };
-        setRollDisabledMsg(
+        const msg =
           errJson.error ||
-            "This registration is disabled. Please contact your Class Incharge."
-        );
+          "This registration is disabled. Please contact your Class Incharge.";
+        setRollDisabledMsg(msg);
         setExistingRecord(null);
+        showToast("error", msg, "Registration Disabled");
         return null;
       }
       if (res.ok) {
         const json = (await res.json()) as { record?: RegistrationRecord };
         if (json.record) {
           setExistingRecord(json.record);
+          if (json.record.canEdit) {
+            showToast(
+              "info",
+              `Unlocked for re-editing (${json.record.boardRollNumber}). Tap Load & Edit Form.`,
+              "Form Unlocked"
+            );
+          } else {
+            showToast(
+              "warning",
+              `Already registered (${json.record.referenceNo}). You can print your PDF or contact Class Incharge.`,
+              "Already Registered"
+            );
+          }
           return json.record;
         }
       }
@@ -410,6 +426,7 @@ export function RegistrationForm() {
     setExistingRecord(null);
     setErrors({});
     setExtraQualErrors({});
+    showToast("info", "Loaded your saved details for editing.", "Edit Mode Active");
   };
 
   const handleNext = async () => {
@@ -422,6 +439,7 @@ export function RegistrationForm() {
     }
     if (Object.keys(tabErrors).length > 0 || hasExtraErr) {
       setErrors((prev) => ({ ...prev, ...tabErrors }));
+      showToast("error", "Please fix the highlighted fields before continuing.");
       return;
     }
     if (currentTab === 0 && !editingUnlockedRef) {
@@ -448,6 +466,7 @@ export function RegistrationForm() {
     setSubmitError("");
     if (photoInputRef.current) photoInputRef.current.value = "";
     localStorage.removeItem(STORAGE_KEY);
+    showToast("info", "Form cleared and reset.", "Form Reset");
     switchTab(0);
   };
 
@@ -457,11 +476,15 @@ export function RegistrationForm() {
     if (Object.keys(fieldErrors).length > 0 || Object.keys(eqErrs).length > 0) {
       setErrors(fieldErrors);
       setExtraQualErrors(eqErrs);
-      setSubmitError("Please complete all required fields and fix any errors before submitting.");
+      const msg = "Please complete all required fields and fix any errors before submitting.";
+      setSubmitError(msg);
+      showToast("error", msg, "Validation Error");
       return;
     }
     if (!confirmDeclaration) {
-      setSubmitError("Please accept the declaration checkbox to confirm.");
+      const msg = "Please accept the declaration checkbox to confirm.";
+      setSubmitError(msg);
+      showToast("warning", msg, "Declaration Required");
       return;
     }
 
@@ -475,13 +498,16 @@ export function RegistrationForm() {
       const json = (await res.json()) as {
         referenceNo?: string;
         submittedAt?: string;
+        updated?: boolean;
         error?: string;
         errors?: Partial<Record<RegistrationField, string>>;
       };
 
       if (!res.ok) {
         if (json.errors) setErrors(json.errors);
-        setSubmitError(json.error || "Submission failed. Please check your details.");
+        const msg = json.error || "Submission failed. Please check your details.";
+        setSubmitError(msg);
+        showToast("error", msg, "Submission Failed");
         return;
       }
 
@@ -489,9 +515,18 @@ export function RegistrationForm() {
       setSubmittedAt(json.submittedAt || null);
       setEditingUnlockedRef(null);
       localStorage.removeItem(STORAGE_KEY);
+      showToast(
+        "success",
+        json.updated
+          ? `Registration updated! Ref: ${json.referenceNo}`
+          : `Registration submitted! Ref: ${json.referenceNo}`,
+        "Success"
+      );
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch {
-      setSubmitError("Network error while submitting. Please try again.");
+      const msg = "Network error while submitting. Please try again.";
+      setSubmitError(msg);
+      showToast("error", msg, "Network Error");
     } finally {
       setSubmitting(false);
     }
@@ -532,12 +567,21 @@ export function RegistrationForm() {
         error?: string;
       };
       if (!res.ok || !json.record) {
-        setLookupError(json.error || "Registration not found.");
+        const msg = json.error || "Registration not found.";
+        setLookupError(msg);
+        showToast("error", msg, "Lookup Failed");
         return;
       }
       setLookupRecord(json.record);
+      showToast(
+        "success",
+        `Found registration for ${json.record.studentName}.`,
+        "Record Found"
+      );
     } catch {
-      setLookupError("Network error while searching. Please try again.");
+      const msg = "Network error while searching. Please try again.";
+      setLookupError(msg);
+      showToast("error", msg, "Network Error");
     } finally {
       setLookupLoading(false);
     }
@@ -2314,6 +2358,7 @@ export function RegistrationForm() {
             updateField("photoDataUrl", cropped);
             setRawPhotoForCrop(null);
             if (photoInputRef.current) photoInputRef.current.value = "";
+            showToast("success", "Passport photo cropped and attached.");
           }}
         />
       )}

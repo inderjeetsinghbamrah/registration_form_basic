@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { PhotoCropModal } from "@/components/PhotoCropModal";
+import { useToast } from "@/components/ToastProvider";
 import {
   COURSE_OPTIONS,
   type ExtraQualificationErrors,
@@ -42,6 +43,7 @@ export function AdminEditModal({
   const [saveError, setSaveError] = useState("");
   const [rawPhotoForCrop, setRawPhotoForCrop] = useState<string | null>(null);
   const [pctManual, setPctManual] = useState(false);
+  const { showToast } = useToast();
 
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -212,7 +214,9 @@ export function AdminEditModal({
     if (Object.keys(fieldErrors).length > 0 || Object.keys(eqErrs).length > 0) {
       setErrors(fieldErrors);
       setExtraQualErrors(eqErrs);
-      setSaveError("Please fix the highlighted validation errors before saving.");
+      const msg = "Please fix the highlighted validation errors before saving.";
+      setSaveError(msg);
+      showToast("error", msg, "Validation Error");
       return;
     }
 
@@ -235,12 +239,17 @@ export function AdminEditModal({
       if (!res.ok || !json.student) {
         if (json.errors) setErrors(json.errors);
         if (json.extraQualErrors) setExtraQualErrors(json.extraQualErrors);
-        setSaveError(json.error || "Failed to save student changes.");
+        const msg = json.error || "Failed to save student changes.";
+        setSaveError(msg);
+        showToast("error", msg, "Update Failed");
         return;
       }
+      showToast("success", `Updated ${json.student.studentName} successfully.`, "Saved");
       onSaved(json.student);
     } catch {
-      setSaveError("Network error while saving.");
+      const msg = "Network error while saving.";
+      setSaveError(msg);
+      showToast("error", msg, "Network Error");
     } finally {
       setSaving(false);
     }

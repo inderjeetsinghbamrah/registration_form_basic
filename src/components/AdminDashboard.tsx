@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AdminEditModal } from "@/components/AdminEditModal";
 import { PrintableForm } from "@/components/PrintableForm";
+import { useToast } from "@/components/ToastProvider";
 import { COURSE_OPTIONS } from "@/lib/validation";
 import type {
   AssignedClass,
@@ -77,6 +78,7 @@ export function AdminDashboard() {
   const [assignedList, setAssignedList] = useState<AssignedClass[]>([]);
   const [inchargeSaving, setInchargeSaving] = useState(false);
   const [inchargeMsg, setInchargeMsg] = useState("");
+  const { showToast } = useToast();
 
   const fetchStudents = useCallback(async () => {
     setLoadingList(true);
@@ -147,24 +149,29 @@ export function AdminDashboard() {
         error?: string;
       };
       if (!res.ok) {
-        setLoginError(json.error || "Invalid credentials.");
+        const msg = json.error || "Invalid credentials.";
+        setLoginError(msg);
+        showToast("error", msg, "Login Failed");
         return;
       }
       if (json.step === "totp_required" && json.preAuthToken) {
         setPreAuthToken(json.preAuthToken);
         setLoginStep("totp");
         setPassword("");
+        showToast("info", "Enter your 6-digit authenticator code.", "Tier 2 Verification");
         return;
       }
       if (json.step === "password_reset_required" && json.preAuthToken) {
         setPreAuthToken(json.preAuthToken);
         setLoginStep("reset_password");
         setPassword("");
+        showToast("warning", "Please set a new password to continue.", "First-Time Login");
         return;
       }
       if (json.authenticated && json.session) {
         setSession(json.session);
         setPassword("");
+        showToast("success", `Welcome, ${json.session.fullName}!`, "Signed In");
         await fetchStudents();
       }
     } catch {
@@ -207,6 +214,7 @@ export function AdminDashboard() {
       }
       setSession(json.session);
       setTotpCode("");
+      showToast("success", `Welcome back, ${json.session.fullName}!`, "2FA Verified");
       const authRes = await fetch("/api/admin/login");
       const authJson = (await authRes.json()) as { totpQrUrl?: string };
       setTotpQrUrl(authJson.totpQrUrl || "");
@@ -253,6 +261,7 @@ export function AdminDashboard() {
       setSession(json.session);
       setNewResetPass("");
       setConfirmResetPass("");
+      showToast("success", "Password updated! Welcome to your portal.", "Password Set");
       await fetchStudents();
     } catch {
       setLoginError("Network error. Please try again.");
@@ -267,6 +276,7 @@ export function AdminDashboard() {
     setLoginStep("password");
     setStudents([]);
     setIncharges([]);
+    showToast("info", "Signed out securely.", "Logged Out");
   };
 
   const handleAction = async (
@@ -283,7 +293,9 @@ export function AdminDashboard() {
       });
       if (!res.ok) {
         const json = (await res.json()) as { error?: string };
-        setBannerMsg(json.error || "Action failed.");
+        const msg = json.error || "Action failed.";
+        setBannerMsg(msg);
+        showToast("error", msg, "Action Failed");
         return;
       }
       setStudents((prev) =>
@@ -295,6 +307,10 @@ export function AdminDashboard() {
           return { ...s, isDisabled: false };
         })
       );
+      if (action === "unlock") showToast("info", "Student unlocked for re-editing.");
+      if (action === "lock") showToast("success", "Student form locked.");
+      if (action === "disable") showToast("warning", "Student registration disabled.");
+      if (action === "enable") showToast("success", "Student registration enabled.");
     } finally {
       setActionBusy(null);
     }
@@ -321,6 +337,11 @@ export function AdminDashboard() {
       }
       setStudents((prev) =>
         prev.filter((s) => s.referenceNo !== student.referenceNo)
+      );
+      showToast(
+        "warning",
+        `Permanently deleted ${student.studentName}.`,
+        "Record Deleted"
       );
     } finally {
       setActionBusy(null);
@@ -492,6 +513,7 @@ export function AdminDashboard() {
     a.download = `gpcb-students-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+    showToast("success", `Exported ${filteredStudents.length} student(s) to CSV.`);
   };
 
   const handleExportJson = () => {
@@ -504,6 +526,7 @@ export function AdminDashboard() {
     a.download = `gpcb-students-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
+    showToast("success", `Exported ${filteredStudents.length} student(s) to JSON.`);
   };
 
   // Class Incharge handlers
@@ -539,18 +562,20 @@ export function AdminDashboard() {
         error?: string;
       };
       if (!res.ok || !json.incharge) {
-        setInchargeMsg(json.error || "Failed to create Class Incharge.");
+        const msg = json.error || "Failed to create Class Incharge.";
+        setInchargeMsg(msg);
+        showToast("error", msg, "Create Failed");
         return;
       }
       setIncharges((prev) => [json.incharge!, ...prev]);
       setNewInchargeName("");
       setNewInchargeUser("");
       setAssignedList([]);
-      setInchargeMsg(
-        `Created "${json.incharge.username}" with default password "${
-          json.defaultPassword || "Welcome@123"
-        }" (must reset on first login).`
-      );
+      const msg = `Created "${json.incharge.username}" with default password "${
+        json.defaultPassword || "Welcome@123"
+      }" (must reset on first login).`;
+      setInchargeMsg(msg);
+      showToast("success", msg, "Class Incharge Created");
     } finally {
       setInchargeSaving(false);
     }
@@ -565,6 +590,10 @@ export function AdminDashboard() {
     if (res.ok) {
       setIncharges((prev) =>
         prev.map((u) => (u.id === user.id ? { ...u, isActive: !u.isActive } : u))
+      );
+      showToast(
+        user.isActive ? "warning" : "success",
+        `${user.username} ${user.isActive ? "disabled" : "enabled"}.`
       );
     }
   };
@@ -586,7 +615,9 @@ export function AdminDashboard() {
       setIncharges((prev) =>
         prev.map((u) => (u.id === user.id ? { ...u, mustResetPassword: true } : u))
       );
-      setInchargeMsg(`Password for "${user.username}" reset to default (Welcome@123).`);
+      const msg = `Password for "${user.username}" reset to default (Welcome@123).`;
+      setInchargeMsg(msg);
+      showToast("info", msg, "Password Reset");
     }
   };
 
@@ -601,6 +632,7 @@ export function AdminDashboard() {
     });
     if (res.ok) {
       setIncharges((prev) => prev.filter((u) => u.id !== user.id));
+      showToast("warning", `Deleted Class Incharge "${user.username}".`);
     }
   };
 
