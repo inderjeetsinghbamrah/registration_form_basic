@@ -11,6 +11,7 @@ import {
   TAB_FIELDS,
   TAB_NAMES,
   formatDigits4x3,
+  getAllowedTuitionFees,
   getBatchOptions,
   getCurrentAcademicYear,
   getSemesterOptions,
@@ -142,6 +143,17 @@ export function RegistrationForm() {
         }
       }
 
+      // Enforce Fee Category -> Tuition Fees rules
+      if (name === "feeCategory") {
+        if (value === "Full Fees") {
+          next.tuitionFees = "11000";
+        } else if (value === "PM Scholarship" || value === "Fee Waiver") {
+          next.tuitionFees = "nil";
+        } else if (value === "CM Scholarship" && next.tuitionFees === "11000") {
+          next.tuitionFees = "";
+        }
+      }
+
       // Auto-calculate percentage when marks change unless manually overridden
       if ((name === "obtainedMarks" || name === "totalMarks") && !percentageManuallyEdited) {
         const obt = parseFloat(next.obtainedMarks);
@@ -163,6 +175,11 @@ export function RegistrationForm() {
             ? validateField("currentYear", next)
             : "";
           updated.semester = next.semester ? validateField("semester", next) : "";
+        }
+        if (name === "feeCategory") {
+          updated.tuitionFees = next.tuitionFees
+            ? validateField("tuitionFees", next)
+            : "";
         }
         if (name === "obtainedMarks" || name === "totalMarks") {
           updated.obtainedMarks = validateField("obtainedMarks", next);
@@ -1860,6 +1877,25 @@ export function RegistrationForm() {
                 <hr className="section-divider" />
 
                 <div className="sub-section-title">Fee Details</div>
+
+                <div className="fee-category-banner">
+                  <div>
+                    <span className="field-hint" style={{ margin: 0 }}>
+                      Selected Fee Category (Field 8):
+                    </span>
+                    <strong style={{ fontSize: "0.98rem" }}>
+                      {data.feeCategory || "Not selected yet"}
+                    </strong>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-outline btn-sm"
+                    onClick={() => switchTab(0)}
+                  >
+                    {data.feeCategory ? "Change Category" : "Select in Admission"}
+                  </button>
+                </div>
+
                 <div className="field-group">
                   <span className="field-label">
                     <span className="q-num">39.</span> Tuition Fees (₹){" "}
@@ -1876,20 +1912,36 @@ export function RegistrationForm() {
                         { value: "3300", label: "₹3,300" },
                         { value: "2200", label: "₹2,200" },
                         { value: "1100", label: "₹1,100" },
-                        { value: "nil", label: "nil" },
+                        { value: "nil", label: "NIL" },
                       ] as const
-                    ).map((opt) => (
-                      <label key={opt.value} className="pill-option">
-                        <input
-                          type="radio"
-                          name="tuitionFees"
-                          checked={data.tuitionFees === opt.value}
-                          onChange={() => updateField("tuitionFees", opt.value)}
-                        />
-                        <span>{opt.label}</span>
-                      </label>
-                    ))}
+                    ).map((opt) => {
+                      const allowedFees = getAllowedTuitionFees(data.feeCategory);
+                      const disabled = !allowedFees.includes(opt.value);
+                      return (
+                        <label key={opt.value} className="pill-option">
+                          <input
+                            type="radio"
+                            name="tuitionFees"
+                            disabled={disabled}
+                            checked={data.tuitionFees === opt.value}
+                            onChange={() => updateField("tuitionFees", opt.value)}
+                          />
+                          <span>{opt.label}</span>
+                        </label>
+                      );
+                    })}
                   </div>
+                  {data.feeCategory && (
+                    <span className="field-hint">
+                      {data.feeCategory === "Full Fees" &&
+                        "Full Fees selected — Tuition Fee is fixed at ₹11,000."}
+                      {data.feeCategory === "CM Scholarship" &&
+                        "CM Scholarship selected — Choose ₹3,300, ₹2,200, ₹1,100, or NIL."}
+                      {(data.feeCategory === "PM Scholarship" ||
+                        data.feeCategory === "Fee Waiver") &&
+                        `${data.feeCategory} selected — Tuition Fee is fixed at NIL.`}
+                    </span>
+                  )}
                   {errors.tuitionFees && (
                     <div className="error-msg">{errors.tuitionFees}</div>
                   )}

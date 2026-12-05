@@ -923,6 +923,19 @@ button,
   gap: 8px;
 }
 
+.fee-category-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  background: var(--primary-soft);
+  border: 1.5px solid #bfdbfe;
+  border-radius: var(--radius-sm);
+}
+
 @media (min-width: 1280px) {
   .workspace-layout {
     grid-template-columns: 290px minmax(0, 1fr);

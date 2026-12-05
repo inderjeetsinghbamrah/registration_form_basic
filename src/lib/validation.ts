@@ -45,6 +45,22 @@ export function isLateralEntryAllowed(courseName: string): boolean {
   );
 }
 
+export function getAllowedTuitionFees(
+  feeCategory: string
+): Array<"11000" | "3300" | "2200" | "1100" | "nil"> {
+  switch (feeCategory) {
+    case "Full Fees":
+      return ["11000"];
+    case "CM Scholarship":
+      return ["3300", "2200", "1100", "nil"];
+    case "PM Scholarship":
+    case "Fee Waiver":
+      return ["nil"];
+    default:
+      return ["11000", "3300", "2200", "1100", "nil"];
+  }
+}
+
 export function getYearOptions(
   courseName: string,
   admissionType: string
@@ -341,6 +357,12 @@ export function validateField(
       !isLateralEntryAllowed(data.courseName)
     ) {
       return `Lateral Entry is not applicable for ${data.courseName}.`;
+    }
+    if (name === "tuitionFees" && data.feeCategory) {
+      const allowedFees = getAllowedTuitionFees(data.feeCategory);
+      if (!(allowedFees as string[]).includes(val)) {
+        return `Selected tuition fee is not valid for ${data.feeCategory}.`;
+      }
     }
     return "";
   }
