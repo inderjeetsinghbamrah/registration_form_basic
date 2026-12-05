@@ -38,6 +38,7 @@ export function AdminDashboard() {
   const [password, setPassword] = useState("");
   const [preAuthToken, setPreAuthToken] = useState("");
   const [totpCode, setTotpCode] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState("");
   const [loginLoading, setLoginLoading] = useState(false);
 
@@ -591,14 +592,25 @@ export function AdminDashboard() {
               </div>
               <div className="field-group">
                 <label htmlFor="admin-pass">Password</label>
-                <input
-                  id="admin-pass"
-                  type="password"
-                  autoComplete="current-password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
+                <div className="password-input-wrap">
+                  <input
+                    id="admin-pass"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="current-password"
+                    placeholder="Enter your password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="password-toggle-btn"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword ? "Hide" : "Show"}
+                  </button>
+                </div>
               </div>
               <button
                 type="submit"
@@ -622,6 +634,7 @@ export function AdminDashboard() {
                   inputMode="numeric"
                   maxLength={6}
                   placeholder="000000"
+                  className="totp-input"
                   autoFocus
                   required
                   value={totpCode}
@@ -651,8 +664,8 @@ export function AdminDashboard() {
             </form>
           )}
 
-          <div style={{ marginTop: "18px", textAlign: "center" }}>
-            <Link href="/" className="field-hint" style={{ textDecoration: "underline" }}>
+          <div className="admin-login-footer">
+            <Link href="/" className="admin-back-link">
               ← Back to Student Registration Form
             </Link>
           </div>
