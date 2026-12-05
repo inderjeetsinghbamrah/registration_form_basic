@@ -123,6 +123,9 @@ export function AdminEditModal({
             ? validateField("currentYear", next)
             : "";
           updated.semester = next.semester ? validateField("semester", next) : "";
+          if (next.classRollNumber) {
+            updated.classRollNumber = validateField("classRollNumber", next);
+          }
         }
         if (name === "feeCategory") {
           updated.tuitionFees = next.tuitionFees
@@ -447,12 +450,22 @@ export function AdminEditModal({
 
             <div className="grid-3">
               <div className="field-group">
-                <label>4. Class Roll No. (num/num) *</label>
+                <label>
+                  4. Class Roll No. (
+                  {data.admissionType === "Lateral Entry" ? "num/LE/num" : "num/num"}) *
+                </label>
                 <input
                   type="text"
+                  placeholder={
+                    data.admissionType === "Lateral Entry"
+                      ? "e.g. 734/LE/25"
+                      : "e.g. 202/26"
+                  }
                   value={data.classRollNumber}
                   className={errors.classRollNumber ? "invalid" : ""}
-                  onChange={(e) => updateField("classRollNumber", e.target.value)}
+                  onChange={(e) =>
+                    updateField("classRollNumber", e.target.value.toUpperCase())
+                  }
                 />
                 {errors.classRollNumber && (
                   <div className="error-msg">{errors.classRollNumber}</div>

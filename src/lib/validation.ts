@@ -432,7 +432,11 @@ export function validateField(
 
     case "classRollNumber":
       if (!val) return "Class Roll Number is required.";
-      if (!/^\d+\/\d+$/.test(val)) {
+      if (data.admissionType === "Lateral Entry") {
+        if (!/^\d+\/LE\/\d+$/i.test(val)) {
+          return "For Lateral Entry, use number/LE/number format (e.g. 734/LE/25).";
+        }
+      } else if (!/^\d+\/\d+$/.test(val)) {
         return "Use number/number format (e.g. 202/26).";
       }
       return "";

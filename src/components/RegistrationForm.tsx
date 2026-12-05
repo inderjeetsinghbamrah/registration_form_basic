@@ -196,6 +196,9 @@ export function RegistrationForm() {
             ? validateField("currentYear", next)
             : "";
           updated.semester = next.semester ? validateField("semester", next) : "";
+          if (next.classRollNumber) {
+            updated.classRollNumber = validateField("classRollNumber", next);
+          }
         }
         if (name === "feeCategory") {
           updated.tuitionFees = next.tuitionFees
@@ -978,13 +981,23 @@ export function RegistrationForm() {
                     <input
                       type="text"
                       id="classRollNumber"
-                      placeholder="e.g. 202/26"
+                      placeholder={
+                        data.admissionType === "Lateral Entry"
+                          ? "e.g. 734/LE/25"
+                          : "e.g. 202/26"
+                      }
                       inputMode="text"
                       value={data.classRollNumber}
                       className={errors.classRollNumber ? "invalid" : ""}
-                      onChange={(e) => updateField("classRollNumber", e.target.value)}
+                      onChange={(e) =>
+                        updateField("classRollNumber", e.target.value.toUpperCase())
+                      }
                     />
-                    <span className="field-hint">Format: number/number (e.g. 202/26)</span>
+                    <span className="field-hint">
+                      {data.admissionType === "Lateral Entry"
+                        ? "Format: number/LE/number (e.g. 734/LE/25)"
+                        : "Format: number/number (e.g. 202/26)"}
+                    </span>
                     {errors.classRollNumber && (
                       <div className="error-msg">{errors.classRollNumber}</div>
                     )}
