@@ -56,6 +56,10 @@ export function RegistrationForm() {
   const [lookupError, setLookupError] = useState("");
   const [lookupRecord, setLookupRecord] = useState<RegistrationRecord | null>(null);
 
+  // Duplicate check on Board Roll Number (Field 5)
+  const [checkingRoll, setCheckingRoll] = useState(false);
+  const [existingRecord, setExistingRecord] = useState<RegistrationRecord | null>(null);
+
   const tabBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -173,6 +177,9 @@ export function RegistrationForm() {
       }
 
       const err = validateField(name, next);
+      if (name === "boardRollNumber") {
+        setExistingRecord(null);
+      }
       setErrors((prevErr) => {
         const updated = { ...prevErr, [name]: err };
         if (name === "courseName" || name === "admissionType" || name === "currentYear") {
@@ -330,6 +337,8 @@ export function RegistrationForm() {
     const clamped = Math.max(0, Math.min(5, nextIndex));
     setCurrentTab(clamped);
     setSubmittedRef(null);
+    setSubmittedAt(null);
+    setExistingRecord(null);
     setSubmitError("");
     tabBtnRefs.current[clamped]?.scrollIntoView({
       behavior: "smooth",
@@ -341,7 +350,36 @@ export function RegistrationForm() {
     }
   };
 
-  const handleNext = () => {
+  const checkExistingBoardRoll = async (roll: string): Promise<RegistrationRecord | null> => {
+    const trimmed = roll.trim();
+    if (!trimmed) {
+      setExistingRecord(null);
+      return null;
+    }
+    setCheckingRoll(true);
+    try {
+      const res = await fetch("/api/registrations/lookup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ boardRollNumber: trimmed }),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { record?: RegistrationRecord };
+        if (json.record) {
+          setExistingRecord(json.record);
+          return json.record;
+        }
+      }
+      setExistingRecord(null);
+      return null;
+    } catch {
+      return null;
+    } finally {
+      setCheckingRoll(false);
+    }
+  };
+
+  const handleNext = async () => {
     const tabErrors = validateTab(currentTab, data);
     let hasExtraErr = false;
     if (currentTab === 3) {
@@ -352,6 +390,12 @@ export function RegistrationForm() {
     if (Object.keys(tabErrors).length > 0 || hasExtraErr) {
       setErrors((prev) => ({ ...prev, ...tabErrors }));
       return;
+    }
+    if (currentTab === 0) {
+      const found = existingRecord || (await checkExistingBoardRoll(data.boardRollNumber));
+      if (found) {
+        return;
+      }
     }
     switchTab(currentTab + 1);
   };
@@ -364,6 +408,8 @@ export function RegistrationForm() {
     setConfirmDeclaration(false);
     setPercentageManuallyEdited(false);
     setSubmittedRef(null);
+    setSubmittedAt(null);
+    setExistingRecord(null);
     setSubmitError("");
     if (photoInputRef.current) photoInputRef.current.value = "";
     localStorage.removeItem(STORAGE_KEY);
@@ -864,12 +910,41 @@ export function RegistrationForm() {
                       value={data.boardRollNumber}
                       className={errors.boardRollNumber ? "invalid" : ""}
                       onChange={(e) => updateField("boardRollNumber", e.target.value)}
+                      onBlur={(e) => checkExistingBoardRoll(e.target.value)}
                     />
+                    {checkingRoll && (
+                      <span className="field-hint">Checking registration status...</span>
+                    )}
                     {errors.boardRollNumber && (
                       <div className="error-msg">{errors.boardRollNumber}</div>
                     )}
                   </div>
                 </div>
+
+                {existingRecord && (
+                  <div className="existing-reg-banner" role="alert">
+                    <div className="existing-reg-title">
+                      Registration Already Exists for Board Roll No.{" "}
+                      <strong>{existingRecord.boardRollNumber}</strong>
+                    </div>
+                    <p className="existing-reg-text">
+                      Student: <strong>{existingRecord.studentName}</strong> · Ref:{" "}
+                      <strong>{existingRecord.referenceNo}</strong>
+                      <br />
+                      Your form is already submitted. You can print your official PDF
+                      below. <strong>If you want to change anything, please contact your Class Incharge.</strong>
+                    </p>
+                    <div className="existing-reg-actions">
+                      <button
+                        type="button"
+                        className="btn-success btn-sm"
+                        onClick={() => window.print()}
+                      >
+                        Print / Save Official PDF
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <div className="grid-2">
                   <div className="field-group">
@@ -2284,14 +2359,28 @@ export function RegistrationForm() {
       )}
 
       {/* Dedicated Printable A4 PDF Layout (ONLY available after final submission or lookup) */}
-      {(submittedRef || lookupRecord) && (
+      {(submittedRef || lookupRecord || existingRecord) && (
         <PrintableForm
-          data={lookupRecord && reprintOpen ? lookupRecord : data}
+          data={
+            reprintOpen && lookupRecord
+              ? lookupRecord
+              : submittedRef
+                ? data
+                : existingRecord || data
+          }
           referenceNo={
-            lookupRecord && reprintOpen ? lookupRecord.referenceNo : submittedRef
+            reprintOpen && lookupRecord
+              ? lookupRecord.referenceNo
+              : submittedRef
+                ? submittedRef
+                : existingRecord?.referenceNo
           }
           submittedAt={
-            lookupRecord && reprintOpen ? lookupRecord.submittedAt : submittedAt
+            reprintOpen && lookupRecord
+              ? lookupRecord.submittedAt
+              : submittedRef
+                ? submittedAt
+                : existingRecord?.submittedAt
           }
         />
       )}

@@ -1,6 +1,10 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { listRegistrations, saveRegistration } from "@/lib/db";
+import {
+  findRegistrationByBoardRoll,
+  listRegistrations,
+  saveRegistration,
+} from "@/lib/db";
 import {
   INITIAL_FORM_DATA,
   sanitizeExtraQualifications,
@@ -116,6 +120,18 @@ export async function POST(request: Request) {
           extraQualErrors,
         },
         { status: 400 }
+      );
+    }
+
+    const existing = await findRegistrationByBoardRoll(payload.boardRollNumber);
+    if (existing) {
+      return NextResponse.json(
+        {
+          error:
+            "This Board Roll Number is already registered. Please print your submitted PDF or contact your Class Incharge if you need any changes.",
+          referenceNo: existing.referenceNo,
+        },
+        { status: 409 }
       );
     }
 
