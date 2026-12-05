@@ -1,9 +1,21 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
+import type { AssignedClass } from "@/types/registration";
 
 export const ADMIN_COOKIE_NAME = "gpcb_admin_session";
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
 const PREAUTH_TTL_MS = 5 * 60 * 1000; // 5 minutes
+
+export interface AdminSession {
+  username: string;
+  fullName: string;
+  role: "superadmin" | "incharge";
+  assignedClasses: AssignedClass[];
+}
+
+interface SessionTokenPayload extends AdminSession {
+  exp: number;
+}
 
 function getSessionSecret(): string {
   const secret = process.env.ADMIN_SESSION_SECRET || process.env.ADMIN_API_SECRET || "";
@@ -18,6 +30,22 @@ function timingSafeEqualStr(a: string, b: string): boolean {
   const bufB = Buffer.from(b);
   if (bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
+}
+
+// --- Password Hashing for Class Incharges (scrypt + random salt) ---
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${derived}`;
+}
+
+export function verifyPasswordHash(password: string, storedHash: string): boolean {
+  const [salt, expectedHex] = storedHash.split(":");
+  if (!salt || !expectedHex) return false;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(expectedHex, "hex");
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
 }
 
 function signPayload(payloadB64: string, purpose: string): string {
@@ -99,7 +127,6 @@ export function verifyTotpCode(inputCode: string): boolean {
   const clean = inputCode.replace(/\s+/g, "");
   if (!/^\d{6}$/.test(clean)) return false;
 
-  // Allow -1, 0, +1 time step (30s window) for minor clock drift
   for (const offset of [-1, 0, 1]) {
     const expected = generateTotpCode(secret, offset);
     if (timingSafeEqualStr(clean, expected)) {
@@ -109,7 +136,7 @@ export function verifyTotpCode(inputCode: string): boolean {
   return false;
 }
 
-export function verifyAdminPassword(username: string, password: string): boolean {
+export function verifySuperadminPassword(username: string, password: string): boolean {
   const expectedUser = process.env.SUPERADMIN_USERNAME || "superadmin";
   const expectedPass = process.env.SUPERADMIN_PASSWORD;
   if (!expectedPass) return false;
@@ -131,24 +158,44 @@ export function verifyPreAuthToken(token: string): { u: string; exp: number } | 
   return verifySignedToken<{ u: string; exp: number }>(token, "preauth");
 }
 
-export function createSessionToken(username: string): string {
-  return createSignedToken(
-    { u: username, exp: Date.now() + SESSION_TTL_MS },
-    "session"
-  );
+export function createSessionToken(session: AdminSession): string {
+  const payload: SessionTokenPayload = {
+    ...session,
+    exp: Date.now() + SESSION_TTL_MS,
+  };
+  return createSignedToken(payload as unknown as Record<string, unknown>, "session");
 }
 
-export async function getAdminSession(): Promise<{ username: string } | null> {
+export async function getAdminSession(): Promise<AdminSession | null> {
   try {
     const cookieStore = await cookies();
     const token = cookieStore.get(ADMIN_COOKIE_NAME)?.value;
     if (!token) return null;
-    const parsed = verifySignedToken<{ u: string; exp: number }>(token, "session");
-    if (!parsed) return null;
-    return { username: parsed.u };
+    const parsed = verifySignedToken<SessionTokenPayload>(token, "session");
+    if (!parsed || !parsed.username || !parsed.role) return null;
+    return {
+      username: parsed.username,
+      fullName: parsed.fullName || parsed.username,
+      role: parsed.role,
+      assignedClasses: Array.isArray(parsed.assignedClasses)
+        ? parsed.assignedClasses
+        : [],
+    };
   } catch {
     return null;
   }
+}
+
+export function canAccessStudent(
+  session: AdminSession,
+  student: { courseName: string; currentYear: string }
+): boolean {
+  if (session.role === "superadmin") return true;
+  return session.assignedClasses.some(
+    (c) =>
+      c.courseName === student.courseName &&
+      (c.currentYear === "ALL" || c.currentYear === student.currentYear)
+  );
 }
 
 export function getTotpQrUrl(): string {

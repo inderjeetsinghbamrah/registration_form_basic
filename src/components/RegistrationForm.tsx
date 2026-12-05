@@ -2424,7 +2424,21 @@ export function RegistrationForm() {
                       </strong>
                     </div>
                   </div>
-                  <div style={{ marginTop: "14px", display: "flex", gap: "10px" }}>
+                  <div style={{ marginTop: "14px", display: "flex", gap: "10px", flexWrap: "wrap" }}>
+                    {lookupRecord.canEdit && (
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        style={{ flex: 1 }}
+                        onClick={() => {
+                          loadUnlockedRecordForEdit(lookupRecord);
+                          setReprintOpen(false);
+                          switchTab(0);
+                        }}
+                      >
+                        Load &amp; Edit Form
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn-success"

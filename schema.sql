@@ -82,3 +82,18 @@ CREATE TABLE IF NOT EXISTS reg_form.student_registrations (
 -- Defense-in-depth: enable RLS and revoke all privileges from anon/authenticated
 ALTER TABLE reg_form.student_registrations ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE reg_form.student_registrations FROM PUBLIC, anon, authenticated;
+
+-- Class Incharge users created by Superadmin (isolated in reg_form schema)
+CREATE TABLE IF NOT EXISTS reg_form.class_incharges (
+  id BIGSERIAL PRIMARY KEY,
+  username VARCHAR(64) NOT NULL UNIQUE,
+  full_name VARCHAR(120) NOT NULL,
+  password_hash TEXT NOT NULL,
+  assigned_classes JSONB NOT NULL DEFAULT '[]'::jsonb,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE reg_form.class_incharges ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE reg_form.class_incharges FROM PUBLIC, anon, authenticated;
+

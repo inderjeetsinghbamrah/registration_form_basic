@@ -5,10 +5,12 @@ import {
   createSessionToken,
   getAdminSession,
   getTotpQrUrl,
-  verifyAdminPassword,
+  verifyPasswordHash,
   verifyPreAuthToken,
+  verifySuperadminPassword,
   verifyTotpCode,
 } from "@/lib/adminAuth";
+import { findClassInchargeForLogin } from "@/lib/db";
 
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 8;
@@ -39,8 +41,8 @@ export async function GET() {
   }
   return NextResponse.json({
     authenticated: true,
-    username: session.username,
-    totpQrUrl: getTotpQrUrl(),
+    session,
+    totpQrUrl: session.role === "superadmin" ? getTotpQrUrl() : undefined,
   });
 }
 
@@ -65,14 +67,48 @@ export async function POST(request: Request) {
     if (body.step === "password") {
       const username = String(body.username || "");
       const password = String(body.password || "");
-      if (!verifyAdminPassword(username, password)) {
-        return NextResponse.json(
-          { error: "Invalid superadmin username or password." },
-          { status: 401 }
-        );
+
+      // 1. Check Superadmin (requires Tier 2 TOTP)
+      if (verifySuperadminPassword(username, password)) {
+        const preAuthToken = createPreAuthToken(username.trim());
+        return NextResponse.json({ step: "totp_required", preAuthToken });
       }
-      const preAuthToken = createPreAuthToken(username.trim());
-      return NextResponse.json({ step: "totp_required", preAuthToken });
+
+      // 2. Check Class Incharge user
+      const incharge = await findClassInchargeForLogin(username);
+      if (incharge && verifyPasswordHash(password, incharge.passwordHash)) {
+        if (!incharge.isActive) {
+          return NextResponse.json(
+            { error: "This Class Incharge account has been disabled by Superadmin." },
+            { status: 403 }
+          );
+        }
+
+        const session = {
+          username: incharge.username,
+          fullName: incharge.fullName,
+          role: "incharge" as const,
+          assignedClasses: incharge.assignedClasses,
+        };
+        const sessionToken = createSessionToken(session);
+        const response = NextResponse.json({
+          authenticated: true,
+          session,
+        });
+        response.cookies.set(ADMIN_COOKIE_NAME, sessionToken, {
+          httpOnly: true,
+          sameSite: "lax",
+          secure: process.env.NODE_ENV === "production",
+          path: "/",
+          maxAge: 8 * 60 * 60,
+        });
+        return response;
+      }
+
+      return NextResponse.json(
+        { error: "Invalid username or password." },
+        { status: 401 }
+      );
     }
 
     if (body.step === "totp") {
@@ -90,10 +126,16 @@ export async function POST(request: Request) {
         );
       }
 
-      const sessionToken = createSessionToken(preAuth.u);
+      const session = {
+        username: preAuth.u,
+        fullName: "Superadmin",
+        role: "superadmin" as const,
+        assignedClasses: [],
+      };
+      const sessionToken = createSessionToken(session);
       const response = NextResponse.json({
         authenticated: true,
-        username: preAuth.u,
+        session,
       });
 
       response.cookies.set(ADMIN_COOKIE_NAME, sessionToken, {

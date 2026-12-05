@@ -84,3 +84,17 @@ export interface RegistrationRecord extends RegistrationFormData {
   canEdit?: boolean;
   unlockedAt?: string | null;
 }
+
+export interface AssignedClass {
+  courseName: string;
+  currentYear: string; // e.g. "1st Year" | "2nd Year" | "3rd Year" | "ALL"
+}
+
+export interface ClassInchargeUser {
+  id: number;
+  username: string;
+  fullName: string;
+  assignedClasses: AssignedClass[];
+  isActive: boolean;
+  createdAt: string;
+}

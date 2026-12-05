@@ -4,12 +4,31 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { PrintableForm } from "@/components/PrintableForm";
 import { COURSE_OPTIONS } from "@/lib/validation";
-import type { RegistrationRecord } from "@/types/registration";
+import type {
+  AssignedClass,
+  ClassInchargeUser,
+  RegistrationRecord,
+} from "@/types/registration";
+
+interface SessionInfo {
+  username: string;
+  fullName: string;
+  role: "superadmin" | "incharge";
+  assignedClasses: AssignedClass[];
+}
+
+function escapeCsvCell(val: unknown): string {
+  let str = String(val ?? "");
+  // Prevent CSV formula injection in Excel/Sheets
+  if (/^[=+\-@]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
+}
 
 export function AdminDashboard() {
   const [authChecked, setAuthChecked] = useState(false);
-  const [authenticated, setAuthenticated] = useState(false);
-  const [adminUser, setAdminUser] = useState("");
+  const [session, setSession] = useState<SessionInfo | null>(null);
   const [totpQrUrl, setTotpQrUrl] = useState("");
   const [showQrModal, setShowQrModal] = useState(false);
 
@@ -22,7 +41,11 @@ export function AdminDashboard() {
   const [loginError, setLoginError] = useState("");
   const [loginLoading, setLoginLoading] = useState(false);
 
-  // Dashboard state
+  // Dashboard tabs & view mode
+  const [activeTab, setActiveTab] = useState<"students" | "incharges">("students");
+  const [viewMode, setViewMode] = useState<"cards" | "table">("cards");
+
+  // Students state
   const [students, setStudents] = useState<RegistrationRecord[]>([]);
   const [loadingList, setLoadingList] = useState(false);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
@@ -32,14 +55,27 @@ export function AdminDashboard() {
     "ALL" | "ACTIVE" | "UNLOCKED" | "DISABLED"
   >("ALL");
   const [printStudent, setPrintStudent] = useState<RegistrationRecord | null>(null);
+  const [editStudent, setEditStudent] = useState<RegistrationRecord | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
   const [bannerMsg, setBannerMsg] = useState("");
+
+  // Class Incharge management state (Superadmin only)
+  const [incharges, setIncharges] = useState<ClassInchargeUser[]>([]);
+  const [newInchargeName, setNewInchargeName] = useState("");
+  const [newInchargeUser, setNewInchargeUser] = useState("");
+  const [newInchargePass, setNewInchargePass] = useState("");
+  const [pickCourse, setPickCourse] = useState<string>(COURSE_OPTIONS[0]);
+  const [pickYear, setPickYear] = useState<string>("ALL");
+  const [assignedList, setAssignedList] = useState<AssignedClass[]>([]);
+  const [inchargeSaving, setInchargeSaving] = useState(false);
+  const [inchargeMsg, setInchargeMsg] = useState("");
 
   const fetchStudents = useCallback(async () => {
     setLoadingList(true);
     try {
       const res = await fetch("/api/admin/students");
       if (res.status === 401) {
-        setAuthenticated(false);
+        setSession(null);
         return;
       }
       const json = (await res.json()) as { students?: RegistrationRecord[] };
@@ -51,26 +87,39 @@ export function AdminDashboard() {
     }
   }, []);
 
+  const fetchIncharges = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/incharges");
+      if (!res.ok) return;
+      const json = (await res.json()) as { incharges?: ClassInchargeUser[] };
+      setIncharges(json.incharges || []);
+    } catch {
+      // Ignore
+    }
+  }, []);
+
   useEffect(() => {
     queueMicrotask(async () => {
       try {
         const res = await fetch("/api/admin/login");
         const json = (await res.json()) as {
           authenticated?: boolean;
-          username?: string;
+          session?: SessionInfo;
           totpQrUrl?: string;
         };
-        if (json.authenticated) {
-          setAuthenticated(true);
-          setAdminUser(json.username || "superadmin");
+        if (json.authenticated && json.session) {
+          setSession(json.session);
           setTotpQrUrl(json.totpQrUrl || "");
           await fetchStudents();
+          if (json.session.role === "superadmin") {
+            await fetchIncharges();
+          }
         }
       } finally {
         setAuthChecked(true);
       }
     });
-  }, [fetchStudents]);
+  }, [fetchStudents, fetchIncharges]);
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,16 +132,27 @@ export function AdminDashboard() {
         body: JSON.stringify({ step: "password", username, password }),
       });
       const json = (await res.json()) as {
+        step?: string;
         preAuthToken?: string;
+        authenticated?: boolean;
+        session?: SessionInfo;
         error?: string;
       };
-      if (!res.ok || !json.preAuthToken) {
+      if (!res.ok) {
         setLoginError(json.error || "Invalid credentials.");
         return;
       }
-      setPreAuthToken(json.preAuthToken);
-      setLoginStep("totp");
-      setPassword("");
+      if (json.step === "totp_required" && json.preAuthToken) {
+        setPreAuthToken(json.preAuthToken);
+        setLoginStep("totp");
+        setPassword("");
+        return;
+      }
+      if (json.authenticated && json.session) {
+        setSession(json.session);
+        setPassword("");
+        await fetchStudents();
+      }
     } catch {
       setLoginError("Network error. Please try again.");
     } finally {
@@ -112,21 +172,20 @@ export function AdminDashboard() {
       });
       const json = (await res.json()) as {
         authenticated?: boolean;
-        username?: string;
+        session?: SessionInfo;
         error?: string;
       };
-      if (!res.ok || !json.authenticated) {
+      if (!res.ok || !json.authenticated || !json.session) {
         setLoginError(json.error || "Invalid authenticator code.");
         return;
       }
-      setAuthenticated(true);
-      setAdminUser(json.username || "superadmin");
+      setSession(json.session);
       setTotpCode("");
-      // Fetch QR URL & students
       const authRes = await fetch("/api/admin/login");
       const authJson = (await authRes.json()) as { totpQrUrl?: string };
       setTotpQrUrl(authJson.totpQrUrl || "");
       await fetchStudents();
+      await fetchIncharges();
     } catch {
       setLoginError("Network error. Please try again.");
     } finally {
@@ -136,9 +195,10 @@ export function AdminDashboard() {
 
   const handleLogout = async () => {
     await fetch("/api/admin/login", { method: "DELETE" });
-    setAuthenticated(false);
+    setSession(null);
     setLoginStep("password");
     setStudents([]);
+    setIncharges([]);
   };
 
   const handleAction = async (
@@ -169,6 +229,59 @@ export function AdminDashboard() {
       );
     } finally {
       setActionBusy(null);
+    }
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editStudent) return;
+    setEditSaving(true);
+    setBannerMsg("");
+    try {
+      const res = await fetch("/api/admin/students", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          referenceNo: editStudent.referenceNo,
+          updates: {
+            studentName: editStudent.studentName,
+            fatherName: editStudent.fatherName,
+            motherName: editStudent.motherName,
+            courseName: editStudent.courseName,
+            batch: editStudent.batch,
+            admissionType: editStudent.admissionType,
+            currentYear: editStudent.currentYear,
+            semester: editStudent.semester,
+            classRollNumber: editStudent.classRollNumber,
+            boardRollNumber: editStudent.boardRollNumber,
+            feeCategory: editStudent.feeCategory,
+            tuitionFees: editStudent.tuitionFees,
+            studentMobile: editStudent.studentMobile,
+            fatherMobile: editStudent.fatherMobile,
+            email: editStudent.email,
+            district: editStudent.district,
+            state: editStudent.state,
+            pinCode: editStudent.pinCode,
+            aadhaar: editStudent.aadhaar,
+          },
+        }),
+      });
+      const json = (await res.json()) as {
+        student?: RegistrationRecord;
+        error?: string;
+      };
+      if (!res.ok || !json.student) {
+        setBannerMsg(json.error || "Failed to update student.");
+        return;
+      }
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.referenceNo === json.student!.referenceNo ? json.student! : s
+        )
+      );
+      setEditStudent(null);
+    } finally {
+      setEditSaving(false);
     }
   };
 
@@ -222,6 +335,200 @@ export function AdminDashboard() {
     });
   }, [students, search, courseFilter, statusFilter]);
 
+  const handleExportCsv = () => {
+    const headers = [
+      "Reference No",
+      "Submitted At",
+      "Status",
+      "Academic Year",
+      "Batch",
+      "Course Name",
+      "Admission Type",
+      "Current Year",
+      "Semester",
+      "Class Roll No",
+      "Board Roll No",
+      "Admission Date",
+      "Counselling Round",
+      "Fee Category",
+      "Tuition Fees",
+      "Student Name",
+      "DOB",
+      "Father Name",
+      "Mother Name",
+      "Gender",
+      "Category",
+      "Student Mobile",
+      "Email",
+      "Annual Income",
+      "Occupation",
+      "Father Mobile",
+      "Mother Mobile",
+      "Region",
+      "Address Line 1",
+      "Village/Town",
+      "Tehsil",
+      "District",
+      "State",
+      "PIN Code",
+      "10th School Type",
+      "10th Board",
+      "10th School Name",
+      "Obtained Marks",
+      "Total Marks",
+      "Percentage",
+      "Passing Year",
+      "Aadhaar",
+      "APAAR ID",
+      "Voter Card",
+    ];
+
+    const rows = filteredStudents.map((s) => [
+      s.referenceNo,
+      s.submittedAt,
+      s.isDisabled ? "Disabled" : s.canEdit ? "Unlocked" : "Active",
+      s.academicYear,
+      s.batch,
+      s.courseName,
+      s.admissionType,
+      s.currentYear,
+      s.semester,
+      s.classRollNumber,
+      s.boardRollNumber,
+      s.admissionDate,
+      s.counsellingRound,
+      s.feeCategory,
+      s.tuitionFees,
+      s.studentName,
+      s.dob,
+      s.fatherName,
+      s.motherName,
+      s.gender,
+      s.category,
+      s.studentMobile,
+      s.email,
+      s.annualIncome,
+      s.occupation,
+      s.fatherMobile,
+      s.motherMobile,
+      s.region,
+      s.addressLine1,
+      s.villageTown,
+      s.tehsil,
+      s.district,
+      s.state,
+      s.pinCode,
+      s.schoolType,
+      s.board === "Other" ? s.otherBoardName : s.board,
+      s.schoolName,
+      s.obtainedMarks,
+      s.totalMarks,
+      s.percentage,
+      s.passingYear,
+      s.aadhaar,
+      s.apaarId,
+      s.voterCard,
+    ]);
+
+    const csvContent = [headers, ...rows]
+      .map((r) => r.map(escapeCsvCell).join(","))
+      .join("\n");
+
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `gpcb-students-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportJson = () => {
+    const blob = new Blob([JSON.stringify(filteredStudents, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `gpcb-students-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Class Incharge handlers
+  const handleAddAssignedClass = () => {
+    const exists = assignedList.some(
+      (c) => c.courseName === pickCourse && c.currentYear === pickYear
+    );
+    if (!exists) {
+      setAssignedList((prev) => [
+        ...prev,
+        { courseName: pickCourse, currentYear: pickYear },
+      ]);
+    }
+  };
+
+  const handleCreateIncharge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setInchargeMsg("");
+    setInchargeSaving(true);
+    try {
+      const res = await fetch("/api/admin/incharges", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullName: newInchargeName,
+          username: newInchargeUser,
+          password: newInchargePass,
+          assignedClasses: assignedList,
+        }),
+      });
+      const json = (await res.json()) as {
+        incharge?: ClassInchargeUser;
+        error?: string;
+      };
+      if (!res.ok || !json.incharge) {
+        setInchargeMsg(json.error || "Failed to create Class Incharge.");
+        return;
+      }
+      setIncharges((prev) => [json.incharge!, ...prev]);
+      setNewInchargeName("");
+      setNewInchargeUser("");
+      setNewInchargePass("");
+      setAssignedList([]);
+      setInchargeMsg(`Created Class Incharge "${json.incharge.username}".`);
+    } finally {
+      setInchargeSaving(false);
+    }
+  };
+
+  const handleToggleIncharge = async (user: ClassInchargeUser) => {
+    const res = await fetch("/api/admin/incharges", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: user.id, isActive: !user.isActive }),
+    });
+    if (res.ok) {
+      setIncharges((prev) =>
+        prev.map((u) => (u.id === user.id ? { ...u, isActive: !u.isActive } : u))
+      );
+    }
+  };
+
+  const handleDeleteIncharge = async (user: ClassInchargeUser) => {
+    if (!window.confirm(`Delete Class Incharge "${user.fullName}" (${user.username})?`)) {
+      return;
+    }
+    const res = await fetch("/api/admin/incharges", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: user.id }),
+    });
+    if (res.ok) {
+      setIncharges((prev) => prev.filter((u) => u.id !== user.id));
+    }
+  };
+
   const stats = useMemo(() => {
     const total = students.length;
     const disabled = students.filter((s) => s.isDisabled).length;
@@ -234,15 +541,15 @@ export function AdminDashboard() {
     return (
       <div className="admin-login-shell">
         <div className="admin-login-card">
-          <p className="field-hint" style={{ textAlign: "center" }}>
-            Checking Superadmin session...
+          <p className="field-hint" style={{ textAlign: "center", margin: 0 }}>
+            Checking admin session...
           </p>
         </div>
       </div>
     );
   }
 
-  if (!authenticated) {
+  if (!session) {
     return (
       <div className="admin-login-shell">
         <div className="admin-login-card">
@@ -254,7 +561,7 @@ export function AdminDashboard() {
               className="header-logo"
             />
             <div>
-              <h1>Superadmin Login</h1>
+              <h1>Admin &amp; Incharge Login</h1>
               <p className="field-hint" style={{ margin: 0 }}>
                 Government Polytechnic College, Bathinda
               </p>
@@ -263,13 +570,11 @@ export function AdminDashboard() {
 
           <div className="admin-tier-badge">
             {loginStep === "password"
-              ? "Tier 1 of 2 · Password Verification"
-              : "Tier 2 of 2 · Authenticator 2FA"}
+              ? "Tier 1 · Credentials Verification"
+              : "Tier 2 · Superadmin Authenticator 2FA"}
           </div>
 
-          {loginError && (
-            <div className="alert-banner error-banner">{loginError}</div>
-          )}
+          {loginError && <div className="alert-banner error-banner">{loginError}</div>}
 
           {loginStep === "password" ? (
             <form onSubmit={handlePasswordSubmit}>
@@ -301,14 +606,13 @@ export function AdminDashboard() {
                 style={{ width: "100%" }}
                 disabled={loginLoading}
               >
-                {loginLoading ? "Verifying..." : "Continue to 2FA →"}
+                {loginLoading ? "Verifying..." : "Sign In →"}
               </button>
             </form>
           ) : (
             <form onSubmit={handleTotpSubmit}>
               <p className="field-hint" style={{ marginTop: 0, marginBottom: "12px" }}>
-                Enter the 6-digit code from your Authenticator app (Google Authenticator /
-                Authy / Microsoft Authenticator).
+                Enter the 6-digit code from your Authenticator app.
               </p>
               <div className="field-group">
                 <label htmlFor="admin-totp">6-Digit Authenticator Code</label>
@@ -347,7 +651,7 @@ export function AdminDashboard() {
             </form>
           )}
 
-          <div style={{ marginTop: "16px", textAlign: "center" }}>
+          <div style={{ marginTop: "18px", textAlign: "center" }}>
             <Link href="/" className="field-hint" style={{ textDecoration: "underline" }}>
               ← Back to Student Registration Form
             </Link>
@@ -358,7 +662,7 @@ export function AdminDashboard() {
   }
 
   return (
-    <div className="page-wrapper">
+    <div className="page-wrapper admin-page-wrapper">
       <header className="college-header">
         <div className="header-container">
           <div className="header-top-row">
@@ -370,21 +674,29 @@ export function AdminDashboard() {
                 className="header-logo"
               />
               <div>
-                <h1>Superadmin Portal</h1>
+                <h1>
+                  {session.role === "superadmin"
+                    ? "Superadmin Portal"
+                    : "Class Incharge Portal"}
+                </h1>
                 <p className="subtitle">
-                  Signed in as <strong>{adminUser}</strong> · 2FA Protected
+                  Signed in as <strong>{session.fullName}</strong> (
+                  {session.role === "superadmin"
+                    ? "2FA Protected"
+                    : `${session.assignedClasses.length} Assigned Class(es)`}
+                  )
                 </p>
               </div>
             </div>
 
             <div className="admin-header-btns">
-              {totpQrUrl && (
+              {session.role === "superadmin" && totpQrUrl && (
                 <button
                   type="button"
                   className="header-reprint-btn"
                   onClick={() => setShowQrModal(true)}
                 >
-                  2FA Setup QR
+                  2FA QR
                 </button>
               )}
               <Link href="/" className="header-reprint-btn">
@@ -403,197 +715,689 @@ export function AdminDashboard() {
       </header>
 
       <main className="app-shell admin-main">
-        {/* Stats Row */}
-        <div className="admin-stats-grid">
-          <div className="admin-stat-card">
-            <span className="review-label">Total Students</span>
-            <strong>{stats.total}</strong>
+        {/* Admin Section Tabs */}
+        {session.role === "superadmin" && (
+          <div className="admin-subnav">
+            <button
+              type="button"
+              className={`tab-btn ${activeTab === "students" ? "active" : ""}`}
+              onClick={() => setActiveTab("students")}
+            >
+              Students ({students.length})
+            </button>
+            <button
+              type="button"
+              className={`tab-btn ${activeTab === "incharges" ? "active" : ""}`}
+              onClick={() => setActiveTab("incharges")}
+            >
+              Class Incharges ({incharges.length})
+            </button>
           </div>
-          <div className="admin-stat-card">
-            <span className="review-label">Active (Locked)</span>
-            <strong style={{ color: "var(--success)" }}>{stats.active}</strong>
-          </div>
-          <div className="admin-stat-card">
-            <span className="review-label">Unlocked for Edit</span>
-            <strong style={{ color: "var(--primary)" }}>{stats.unlocked}</strong>
-          </div>
-          <div className="admin-stat-card">
-            <span className="review-label">Disabled</span>
-            <strong style={{ color: "var(--danger)" }}>{stats.disabled}</strong>
-          </div>
-        </div>
+        )}
 
-        {/* Filters */}
-        <div className="admin-filters">
-          <input
-            type="text"
-            placeholder="Search by Name, Board Roll No., Ref No., Mobile..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <select
-            value={courseFilter}
-            onChange={(e) => setCourseFilter(e.target.value)}
-          >
-            <option value="ALL">All Courses</option>
-            {COURSE_OPTIONS.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-          <select
-            value={statusFilter}
-            onChange={(e) =>
-              setStatusFilter(
-                e.target.value as "ALL" | "ACTIVE" | "UNLOCKED" | "DISABLED"
-              )
-            }
-          >
-            <option value="ALL">All Statuses</option>
-            <option value="ACTIVE">Active (Locked)</option>
-            <option value="UNLOCKED">Unlocked for Edit</option>
-            <option value="DISABLED">Disabled</option>
-          </select>
-          <button
-            type="button"
-            className="btn-outline"
-            onClick={fetchStudents}
-            disabled={loadingList}
-          >
-            {loadingList ? "Refreshing..." : "Refresh"}
-          </button>
-        </div>
+        {activeTab === "students" ? (
+          <>
+            {/* Stats Row */}
+            <div className="admin-stats-grid">
+              <div className="admin-stat-card">
+                <span className="review-label">Total Students</span>
+                <strong>{stats.total}</strong>
+              </div>
+              <div className="admin-stat-card">
+                <span className="review-label">Active (Locked)</span>
+                <strong style={{ color: "var(--success)" }}>{stats.active}</strong>
+              </div>
+              <div className="admin-stat-card">
+                <span className="review-label">Unlocked for Edit</span>
+                <strong style={{ color: "var(--primary)" }}>{stats.unlocked}</strong>
+              </div>
+              <div className="admin-stat-card">
+                <span className="review-label">Disabled</span>
+                <strong style={{ color: "var(--danger)" }}>{stats.disabled}</strong>
+              </div>
+            </div>
 
-        {bannerMsg && <div className="alert-banner error-banner">{bannerMsg}</div>}
-
-        {loadingList && students.length === 0 ? (
-          <div className="tab-panel">Loading registrations...</div>
-        ) : filteredStudents.length === 0 ? (
-          <div className="tab-panel">No matching student registrations found.</div>
-        ) : (
-          <div className="admin-cards-grid">
-            {filteredStudents.map((s) => {
-              const busy = actionBusy === s.referenceNo;
-              return (
-                <article
-                  key={s.referenceNo}
-                  className={`admin-student-card ${s.isDisabled ? "is-disabled" : ""}`}
+            {/* Filters + View Mode + Export */}
+            <div className="admin-toolbar-card">
+              <div className="admin-filters">
+                <input
+                  type="text"
+                  placeholder="Search Name, Board Roll, Ref No., Mobile..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+                <select
+                  value={courseFilter}
+                  onChange={(e) => setCourseFilter(e.target.value)}
                 >
-                  <div className="admin-student-top">
-                    <div className="admin-student-identity">
-                      {s.photoDataUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={s.photoDataUrl}
-                          alt={s.studentName}
-                          className="admin-student-avatar"
-                        />
-                      ) : (
-                        <div className="admin-student-avatar admin-avatar-fallback">
-                          {s.studentName.slice(0, 2).toUpperCase()}
+                  <option value="ALL">All Courses</option>
+                  {COURSE_OPTIONS.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={statusFilter}
+                  onChange={(e) =>
+                    setStatusFilter(
+                      e.target.value as "ALL" | "ACTIVE" | "UNLOCKED" | "DISABLED"
+                    )
+                  }
+                >
+                  <option value="ALL">All Statuses</option>
+                  <option value="ACTIVE">Active (Locked)</option>
+                  <option value="UNLOCKED">Unlocked for Edit</option>
+                  <option value="DISABLED">Disabled</option>
+                </select>
+                <button
+                  type="button"
+                  className="btn-outline"
+                  onClick={fetchStudents}
+                  disabled={loadingList}
+                >
+                  {loadingList ? "..." : "Refresh"}
+                </button>
+              </div>
+
+              <div className="admin-toolbar-actions">
+                <div className="crop-mode-group" role="group" aria-label="Display mode">
+                  <button
+                    type="button"
+                    className={`crop-mode-btn ${viewMode === "cards" ? "active" : ""}`}
+                    onClick={() => setViewMode("cards")}
+                  >
+                    Cards View
+                  </button>
+                  <button
+                    type="button"
+                    className={`crop-mode-btn ${viewMode === "table" ? "active" : ""}`}
+                    onClick={() => setViewMode("table")}
+                  >
+                    Table View
+                  </button>
+                </div>
+
+                <div className="admin-export-btns">
+                  <button
+                    type="button"
+                    className="btn-outline btn-sm"
+                    onClick={handleExportCsv}
+                    disabled={filteredStudents.length === 0}
+                  >
+                    Export CSV
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-outline btn-sm"
+                    onClick={handleExportJson}
+                    disabled={filteredStudents.length === 0}
+                  >
+                    Export JSON
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {bannerMsg && <div className="alert-banner error-banner">{bannerMsg}</div>}
+
+            {loadingList && students.length === 0 ? (
+              <div className="tab-panel">Loading registrations...</div>
+            ) : filteredStudents.length === 0 ? (
+              <div className="tab-panel">No matching student registrations found.</div>
+            ) : viewMode === "cards" ? (
+              <div className="admin-cards-grid">
+                {filteredStudents.map((s) => {
+                  const busy = actionBusy === s.referenceNo;
+                  return (
+                    <article
+                      key={s.referenceNo}
+                      className={`admin-student-card ${s.isDisabled ? "is-disabled" : ""}`}
+                    >
+                      <div className="admin-student-top">
+                        <div className="admin-student-identity">
+                          {s.photoDataUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={s.photoDataUrl}
+                              alt={s.studentName}
+                              className="admin-student-avatar"
+                            />
+                          ) : (
+                            <div className="admin-student-avatar admin-avatar-fallback">
+                              {s.studentName.slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
+                          <div>
+                            <h3>{s.studentName}</h3>
+                            <div className="field-hint" style={{ margin: 0 }}>
+                              Board Roll: <strong>{s.boardRollNumber}</strong> · Ref:{" "}
+                              <strong>{s.referenceNo}</strong>
+                            </div>
+                          </div>
                         </div>
-                      )}
-                      <div>
-                        <h3>{s.studentName}</h3>
-                        <div className="field-hint" style={{ margin: 0 }}>
-                          Board Roll: <strong>{s.boardRollNumber}</strong> · Ref:{" "}
-                          <strong>{s.referenceNo}</strong>
+
+                        <div>
+                          {s.isDisabled ? (
+                            <span className="status-pill pill-danger">Disabled</span>
+                          ) : s.canEdit ? (
+                            <span className="status-pill pill-info">Unlocked</span>
+                          ) : (
+                            <span className="status-pill pill-ok">Active</span>
+                          )}
                         </div>
                       </div>
-                    </div>
 
-                    <div className="admin-status-badges">
-                      {s.isDisabled ? (
-                        <span className="status-pill pill-danger">Disabled</span>
-                      ) : s.canEdit ? (
-                        <span className="status-pill pill-info">Unlocked</span>
-                      ) : (
-                        <span className="status-pill pill-ok">Active</span>
-                      )}
-                    </div>
+                      <div className="admin-student-meta">
+                        <div>
+                          <span className="review-label">Course &amp; Batch</span>
+                          <strong>
+                            {s.courseName} ({s.batch || "—"})
+                          </strong>
+                        </div>
+                        <div>
+                          <span className="review-label">Year / Sem / Type</span>
+                          <strong>
+                            {s.currentYear || "—"} ·{" "}
+                            {s.courseName === "D-Pharmacy"
+                              ? "Annual"
+                              : `Sem ${s.semester || "—"}`}{" "}
+                            · {s.admissionType}
+                          </strong>
+                        </div>
+                        <div>
+                          <span className="review-label">Mobile / Email</span>
+                          <strong>
+                            +91 {s.studentMobile} · {s.email}
+                          </strong>
+                        </div>
+                        <div>
+                          <span className="review-label">Fee Category / Tuition</span>
+                          <strong>
+                            {s.feeCategory} (
+                            {s.tuitionFees === "nil" ? "NIL" : `₹${s.tuitionFees}`})
+                          </strong>
+                        </div>
+                      </div>
+
+                      <div className="admin-student-actions">
+                        <button
+                          type="button"
+                          className="btn-outline btn-sm"
+                          onClick={() => handlePrintStudent(s)}
+                        >
+                          Print PDF
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-outline btn-sm"
+                          onClick={() => setEditStudent(s)}
+                        >
+                          Edit
+                        </button>
+                        {!s.isDisabled && (
+                          <button
+                            type="button"
+                            className="btn-outline btn-sm"
+                            disabled={busy}
+                            onClick={() =>
+                              handleAction(s.referenceNo, s.canEdit ? "lock" : "unlock")
+                            }
+                          >
+                            {s.canEdit ? "Lock Edit" : "Unlock Re-Edit"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-outline btn-sm"
+                          disabled={busy}
+                          onClick={() =>
+                            handleAction(
+                              s.referenceNo,
+                              s.isDisabled ? "enable" : "disable"
+                            )
+                          }
+                        >
+                          {s.isDisabled ? "Enable" : "Disable"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-danger-outline btn-sm"
+                          disabled={busy}
+                          onClick={() => handleDelete(s)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Student</th>
+                      <th>Board Roll</th>
+                      <th>Course / Batch</th>
+                      <th>Year / Sem</th>
+                      <th>Mobile</th>
+                      <th>Fee</th>
+                      <th>Status</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredStudents.map((s) => {
+                      const busy = actionBusy === s.referenceNo;
+                      return (
+                        <tr
+                          key={s.referenceNo}
+                          className={s.isDisabled ? "row-disabled" : ""}
+                        >
+                          <td>
+                            <strong>{s.studentName}</strong>
+                            <div className="field-hint" style={{ margin: 0 }}>
+                              {s.referenceNo}
+                            </div>
+                          </td>
+                          <td>{s.boardRollNumber}</td>
+                          <td>
+                            {s.courseName}
+                            <div className="field-hint" style={{ margin: 0 }}>
+                              {s.batch || "—"}
+                            </div>
+                          </td>
+                          <td>
+                            {s.currentYear || "—"} ·{" "}
+                            {s.courseName === "D-Pharmacy"
+                              ? "Annual"
+                              : `Sem ${s.semester || "—"}`}
+                          </td>
+                          <td>+91 {s.studentMobile}</td>
+                          <td>
+                            {s.feeCategory} (
+                            {s.tuitionFees === "nil" ? "NIL" : `₹${s.tuitionFees}`})
+                          </td>
+                          <td>
+                            {s.isDisabled ? (
+                              <span className="status-pill pill-danger">Disabled</span>
+                            ) : s.canEdit ? (
+                              <span className="status-pill pill-info">Unlocked</span>
+                            ) : (
+                              <span className="status-pill pill-ok">Active</span>
+                            )}
+                          </td>
+                          <td>
+                            <div className="table-action-btns">
+                              <button
+                                type="button"
+                                className="btn-outline btn-xs"
+                                onClick={() => handlePrintStudent(s)}
+                              >
+                                PDF
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-outline btn-xs"
+                                onClick={() => setEditStudent(s)}
+                              >
+                                Edit
+                              </button>
+                              {!s.isDisabled && (
+                                <button
+                                  type="button"
+                                  className="btn-outline btn-xs"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    handleAction(
+                                      s.referenceNo,
+                                      s.canEdit ? "lock" : "unlock"
+                                    )
+                                  }
+                                >
+                                  {s.canEdit ? "Lock" : "Unlock"}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn-outline btn-xs"
+                                disabled={busy}
+                                onClick={() =>
+                                  handleAction(
+                                    s.referenceNo,
+                                    s.isDisabled ? "enable" : "disable"
+                                  )
+                                }
+                              >
+                                {s.isDisabled ? "Enable" : "Disable"}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-danger-outline btn-xs"
+                                disabled={busy}
+                                onClick={() => handleDelete(s)}
+                              >
+                                Del
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        ) : (
+          /* CLASS INCHARGES MANAGEMENT (Superadmin Only) */
+          <div className="incharge-layout">
+            <div className="tab-panel">
+              <div className="panel-header">
+                <h2>Create Class Incharge</h2>
+                <p>Assign one or more courses &amp; years to a Class Incharge</p>
+              </div>
+
+              {inchargeMsg && <div className="alert-banner">{inchargeMsg}</div>}
+
+              <form onSubmit={handleCreateIncharge}>
+                <div className="grid-3">
+                  <div className="field-group">
+                    <label>Full Name *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Prof. Harpreet Singh"
+                      value={newInchargeName}
+                      onChange={(e) => setNewInchargeName(e.target.value)}
+                    />
                   </div>
-
-                  <div className="admin-student-meta">
-                    <div>
-                      <span className="review-label">Course &amp; Batch</span>
-                      <strong>
-                        {s.courseName} ({s.batch || "—"})
-                      </strong>
-                    </div>
-                    <div>
-                      <span className="review-label">Year / Sem / Type</span>
-                      <strong>
-                        {s.currentYear || "—"} ·{" "}
-                        {s.courseName === "D-Pharmacy"
-                          ? "Annual"
-                          : `Sem ${s.semester || "—"}`}{" "}
-                        · {s.admissionType}
-                      </strong>
-                    </div>
-                    <div>
-                      <span className="review-label">Mobile / Email</span>
-                      <strong>
-                        +91 {s.studentMobile} · {s.email}
-                      </strong>
-                    </div>
-                    <div>
-                      <span className="review-label">Fee Category / Tuition</span>
-                      <strong>
-                        {s.feeCategory} (
-                        {s.tuitionFees === "nil" ? "NIL" : `₹${s.tuitionFees}`})
-                      </strong>
-                    </div>
+                  <div className="field-group">
+                    <label>Username *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. cse_incharge"
+                      value={newInchargeUser}
+                      onChange={(e) => setNewInchargeUser(e.target.value.toLowerCase())}
+                    />
                   </div>
-
-                  <div className="admin-student-actions">
-                    <button
-                      type="button"
-                      className="btn-outline btn-sm"
-                      onClick={() => handlePrintStudent(s)}
-                    >
-                      View / Print PDF
-                    </button>
-
-                    {!s.isDisabled && (
-                      <button
-                        type="button"
-                        className="btn-outline btn-sm"
-                        disabled={busy}
-                        onClick={() =>
-                          handleAction(s.referenceNo, s.canEdit ? "lock" : "unlock")
-                        }
-                      >
-                        {s.canEdit ? "Lock Edit" : "Unlock Re-Edit"}
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      className="btn-outline btn-sm"
-                      disabled={busy}
-                      onClick={() =>
-                        handleAction(s.referenceNo, s.isDisabled ? "enable" : "disable")
-                      }
-                    >
-                      {s.isDisabled ? "Enable Student" : "Disable Student"}
-                    </button>
-
-                    <button
-                      type="button"
-                      className="btn-danger-outline btn-sm"
-                      disabled={busy}
-                      onClick={() => handleDelete(s)}
-                    >
-                      Delete Permanently
-                    </button>
+                  <div className="field-group">
+                    <label>Password (min 8 chars) *</label>
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      placeholder="Strong password"
+                      value={newInchargePass}
+                      onChange={(e) => setNewInchargePass(e.target.value)}
+                    />
                   </div>
-                </article>
-              );
-            })}
+                </div>
+
+                <div className="sub-section-title">Assign Classes *</div>
+                <div className="assign-class-row">
+                  <select
+                    value={pickCourse}
+                    onChange={(e) => setPickCourse(e.target.value)}
+                  >
+                    {COURSE_OPTIONS.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={pickYear}
+                    onChange={(e) => setPickYear(e.target.value)}
+                  >
+                    <option value="ALL">All Years</option>
+                    <option value="1st Year">1st Year</option>
+                    <option value="2nd Year">2nd Year</option>
+                    <option value="3rd Year">3rd Year</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="btn-outline"
+                    onClick={handleAddAssignedClass}
+                  >
+                    + Add Class
+                  </button>
+                </div>
+
+                {assignedList.length > 0 && (
+                  <div className="assigned-pills">
+                    {assignedList.map((c, idx) => (
+                      <span key={`${c.courseName}-${c.currentYear}`} className="assigned-pill">
+                        {c.courseName} ({c.currentYear})
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAssignedList((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                        >
+                          ✕
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div style={{ marginTop: "14px" }}>
+                  <button
+                    type="submit"
+                    className="btn-primary"
+                    disabled={inchargeSaving || assignedList.length === 0}
+                  >
+                    {inchargeSaving ? "Creating..." : "Create Class Incharge"}
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            <div className="tab-panel" style={{ marginTop: "16px" }}>
+              <div className="panel-header">
+                <h2>Existing Class Incharges</h2>
+                <p>Class Incharges can view, edit, unlock, disable, or delete their assigned students</p>
+              </div>
+
+              {incharges.length === 0 ? (
+                <p className="field-hint">No Class Incharges created yet.</p>
+              ) : (
+                <div className="admin-cards-grid">
+                  {incharges.map((u) => (
+                    <div key={u.id} className="admin-student-card">
+                      <div className="admin-student-top">
+                        <div>
+                          <h3 style={{ margin: 0 }}>{u.fullName}</h3>
+                          <div className="field-hint" style={{ margin: 0 }}>
+                            Username: <strong>{u.username}</strong>
+                          </div>
+                        </div>
+                        <span
+                          className={`status-pill ${u.isActive ? "pill-ok" : "pill-danger"}`}
+                        >
+                          {u.isActive ? "Active" : "Disabled"}
+                        </span>
+                      </div>
+
+                      <div className="assigned-pills">
+                        {u.assignedClasses.map((c) => (
+                          <span
+                            key={`${c.courseName}-${c.currentYear}`}
+                            className="assigned-pill"
+                          >
+                            {c.courseName} ({c.currentYear})
+                          </span>
+                        ))}
+                      </div>
+
+                      <div className="admin-student-actions">
+                        <button
+                          type="button"
+                          className="btn-outline btn-sm"
+                          onClick={() => handleToggleIncharge(u)}
+                        >
+                          {u.isActive ? "Disable" : "Enable"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-danger-outline btn-sm"
+                          onClick={() => handleDeleteIncharge(u)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </main>
+
+      {/* Edit Student Modal */}
+      {editStudent && (
+        <div
+          className="crop-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit student registration"
+        >
+          <div className="crop-modal" style={{ maxWidth: "680px" }}>
+            <div className="crop-modal-head">
+              <h3>Edit Student ({editStudent.referenceNo})</h3>
+              <button
+                type="button"
+                className="btn-text btn-sm"
+                onClick={() => setEditStudent(null)}
+              >
+                ✕ Close
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleSaveEdit}
+              style={{ padding: "16px", overflowY: "auto", maxHeight: "78vh" }}
+            >
+              <div className="grid-2">
+                <div className="field-group">
+                  <label>Student Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={editStudent.studentName}
+                    onChange={(e) =>
+                      setEditStudent({ ...editStudent, studentName: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="field-group">
+                  <label>Board Roll Number</label>
+                  <input
+                    type="text"
+                    required
+                    value={editStudent.boardRollNumber}
+                    onChange={(e) =>
+                      setEditStudent({ ...editStudent, boardRollNumber: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="field-group">
+                  <label>Father&apos;s Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={editStudent.fatherName}
+                    onChange={(e) =>
+                      setEditStudent({ ...editStudent, fatherName: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="field-group">
+                  <label>Mother&apos;s Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={editStudent.motherName}
+                    onChange={(e) =>
+                      setEditStudent({ ...editStudent, motherName: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="field-group">
+                  <label>Course Name</label>
+                  <select
+                    value={editStudent.courseName}
+                    onChange={(e) =>
+                      setEditStudent({ ...editStudent, courseName: e.target.value })
+                    }
+                  >
+                    {COURSE_OPTIONS.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label>Current Year</label>
+                  <select
+                    value={editStudent.currentYear}
+                    onChange={(e) =>
+                      setEditStudent({ ...editStudent, currentYear: e.target.value })
+                    }
+                  >
+                    <option value="1st Year">1st Year</option>
+                    <option value="2nd Year">2nd Year</option>
+                    <option value="3rd Year">3rd Year</option>
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label>Student Mobile</label>
+                  <input
+                    type="tel"
+                    maxLength={10}
+                    value={editStudent.studentMobile}
+                    onChange={(e) =>
+                      setEditStudent({
+                        ...editStudent,
+                        studentMobile: e.target.value.replace(/\D/g, ""),
+                      })
+                    }
+                  />
+                </div>
+                <div className="field-group">
+                  <label>Email</label>
+                  <input
+                    type="email"
+                    value={editStudent.email}
+                    onChange={(e) =>
+                      setEditStudent({ ...editStudent, email: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="crop-modal-foot" style={{ padding: "12px 0 0", background: "none" }}>
+                <button
+                  type="button"
+                  className="btn-outline"
+                  onClick={() => setEditStudent(null)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn-primary" disabled={editSaving}>
+                  {editSaving ? "Saving..." : "Save Changes"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* 2FA QR Code Modal */}
       {showQrModal && totpQrUrl && (

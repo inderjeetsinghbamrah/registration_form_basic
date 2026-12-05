@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
-import { getAdminSession } from "@/lib/adminAuth";
+import { canAccessStudent, getAdminSession } from "@/lib/adminAuth";
 import {
+  adminUpdateStudent,
   deleteStudentPermanently,
+  findRegistrationByReference,
   listRegistrations,
   setStudentDisabled,
   setStudentEditLock,
 } from "@/lib/db";
+import type { RegistrationFormData } from "@/types/registration";
 
 export async function GET() {
   const session = await getAdminSession();
@@ -14,7 +17,8 @@ export async function GET() {
   }
 
   try {
-    const students = await listRegistrations();
+    const all = await listRegistrations();
+    const students = all.filter((s) => canAccessStudent(session, s));
     return NextResponse.json({ students });
   } catch (error) {
     console.error("Admin list students error:", error);
@@ -40,6 +44,17 @@ export async function PATCH(request: Request) {
     const referenceNo = String(body.referenceNo || "").trim();
     if (!referenceNo) {
       return NextResponse.json({ error: "Missing referenceNo." }, { status: 400 });
+    }
+
+    const target = await findRegistrationByReference(referenceNo);
+    if (!target) {
+      return NextResponse.json({ error: "Student not found." }, { status: 404 });
+    }
+    if (!canAccessStudent(session, target)) {
+      return NextResponse.json(
+        { error: "Forbidden: student is outside your assigned classes." },
+        { status: 403 }
+      );
     }
 
     let ok = false;
@@ -73,6 +88,47 @@ export async function PATCH(request: Request) {
   }
 }
 
+export async function PUT(request: Request) {
+  const session = await getAdminSession();
+  if (!session) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  try {
+    const body = (await request.json()) as {
+      referenceNo?: string;
+      updates?: Partial<RegistrationFormData>;
+    };
+    const referenceNo = String(body.referenceNo || "").trim();
+    if (!referenceNo || !body.updates) {
+      return NextResponse.json({ error: "Missing referenceNo or updates." }, { status: 400 });
+    }
+
+    const target = await findRegistrationByReference(referenceNo);
+    if (!target) {
+      return NextResponse.json({ error: "Student not found." }, { status: 404 });
+    }
+    if (!canAccessStudent(session, target)) {
+      return NextResponse.json(
+        { error: "Forbidden: student is outside your assigned classes." },
+        { status: 403 }
+      );
+    }
+
+    const updated = await adminUpdateStudent(referenceNo, body.updates);
+    if (!updated) {
+      return NextResponse.json({ error: "Failed to update student." }, { status: 500 });
+    }
+    return NextResponse.json({ student: updated });
+  } catch (error) {
+    console.error("Admin edit student error:", error);
+    return NextResponse.json(
+      { error: "Failed to save student changes." },
+      { status: 500 }
+    );
+  }
+}
+
 export async function DELETE(request: Request) {
   const session = await getAdminSession();
   if (!session) {
@@ -84,6 +140,17 @@ export async function DELETE(request: Request) {
     const referenceNo = String(body.referenceNo || "").trim();
     if (!referenceNo) {
       return NextResponse.json({ error: "Missing referenceNo." }, { status: 400 });
+    }
+
+    const target = await findRegistrationByReference(referenceNo);
+    if (!target) {
+      return NextResponse.json({ error: "Student not found." }, { status: 404 });
+    }
+    if (!canAccessStudent(session, target)) {
+      return NextResponse.json(
+        { error: "Forbidden: student is outside your assigned classes." },
+        { status: 403 }
+      );
     }
 
     const deleted = await deleteStudentPermanently(referenceNo);

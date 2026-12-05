@@ -1,7 +1,12 @@
 import crypto from "node:crypto";
 import { Pool } from "pg";
 import { createClient } from "@supabase/supabase-js";
-import type { RegistrationFormData, RegistrationRecord } from "@/types/registration";
+import type {
+  AssignedClass,
+  ClassInchargeUser,
+  RegistrationFormData,
+  RegistrationRecord,
+} from "@/types/registration";
 
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024; // 2 MB
 const ALLOWED_IMAGE_MIMES = new Set(["jpeg", "jpg", "png", "webp"]);
@@ -500,4 +505,203 @@ export async function deleteStudentPermanently(referenceNo: string): Promise<boo
     }
   }
   return true;
+}
+
+export async function findRegistrationByReference(
+  referenceNo: string
+): Promise<RegistrationRecord | null> {
+  const pool = getPgPool();
+  const { rows } = await pool.query(
+    `SELECT * FROM reg_form.student_registrations WHERE reference_no = $1 LIMIT 1`,
+    [referenceNo]
+  );
+  if (rows.length === 0) return null;
+  const r = rows[0] as Record<string, unknown>;
+  const photoUrl = await resolveSignedPhotoUrl(String(r.photo_data_url || ""));
+  return mapRowToRecord(r, photoUrl);
+}
+
+export async function adminUpdateStudent(
+  referenceNo: string,
+  data: Partial<RegistrationFormData>
+): Promise<RegistrationRecord | null> {
+  const pool = getPgPool();
+  const existing = await findRegistrationByReference(referenceNo);
+  if (!existing) return null;
+
+  const merged: RegistrationFormData = {
+    ...existing,
+    ...data,
+  };
+
+  const query = `
+    UPDATE reg_form.student_registrations SET
+      course_name = $2,
+      batch = $3,
+      admission_type = $4,
+      current_year = $5,
+      semester = $6,
+      class_roll_number = $7,
+      board_roll_number = $8,
+      fee_category = $9,
+      tuition_fees = $10,
+      student_name = $11,
+      father_name = $12,
+      mother_name = $13,
+      student_mobile = $14,
+      email = $15,
+      father_mobile = $16,
+      district = $17,
+      state = $18,
+      pin_code = $19,
+      aadhaar = $20
+    WHERE reference_no = $1
+    RETURNING *
+  `;
+
+  const values = [
+    referenceNo,
+    merged.courseName.trim(),
+    merged.batch.trim(),
+    merged.admissionType,
+    merged.currentYear.trim(),
+    merged.courseName === "D-Pharmacy" ? "N/A" : merged.semester.trim(),
+    merged.classRollNumber.trim(),
+    merged.boardRollNumber.trim(),
+    merged.feeCategory,
+    merged.tuitionFees,
+    merged.studentName.trim(),
+    merged.fatherName.trim(),
+    merged.motherName.trim(),
+    merged.studentMobile.trim(),
+    merged.email.trim(),
+    merged.fatherMobile.trim(),
+    merged.district.trim(),
+    merged.state.trim(),
+    merged.pinCode.trim(),
+    merged.aadhaar.trim(),
+  ];
+
+  const { rows } = await pool.query(query, values);
+  if (rows.length === 0) return null;
+  const r = rows[0] as Record<string, unknown>;
+  const photoUrl = await resolveSignedPhotoUrl(String(r.photo_data_url || ""));
+  return mapRowToRecord(r, photoUrl);
+}
+
+// --- Class Incharge Users ---
+export async function listClassIncharges(): Promise<ClassInchargeUser[]> {
+  const pool = getPgPool();
+  const { rows } = await pool.query(
+    `SELECT id, username, full_name, assigned_classes, is_active, created_at
+     FROM reg_form.class_incharges
+     ORDER BY created_at DESC`
+  );
+  return rows.map((r) => ({
+    id: Number(r.id),
+    username: String(r.username),
+    fullName: String(r.full_name),
+    assignedClasses: Array.isArray(r.assigned_classes)
+      ? (r.assigned_classes as AssignedClass[])
+      : [],
+    isActive: Boolean(r.is_active),
+    createdAt:
+      r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+  }));
+}
+
+export async function findClassInchargeForLogin(username: string): Promise<{
+  id: number;
+  username: string;
+  fullName: string;
+  passwordHash: string;
+  assignedClasses: AssignedClass[];
+  isActive: boolean;
+} | null> {
+  const pool = getPgPool();
+  const { rows } = await pool.query(
+    `SELECT id, username, full_name, password_hash, assigned_classes, is_active
+     FROM reg_form.class_incharges
+     WHERE LOWER(username) = LOWER($1)
+     LIMIT 1`,
+    [username.trim()]
+  );
+  if (rows.length === 0) return null;
+  const r = rows[0];
+  return {
+    id: Number(r.id),
+    username: String(r.username),
+    fullName: String(r.full_name),
+    passwordHash: String(r.password_hash),
+    assignedClasses: Array.isArray(r.assigned_classes)
+      ? (r.assigned_classes as AssignedClass[])
+      : [],
+    isActive: Boolean(r.is_active),
+  };
+}
+
+export async function createClassIncharge(input: {
+  username: string;
+  fullName: string;
+  passwordHash: string;
+  assignedClasses: AssignedClass[];
+}): Promise<ClassInchargeUser> {
+  const pool = getPgPool();
+  const { rows } = await pool.query(
+    `INSERT INTO reg_form.class_incharges (username, full_name, password_hash, assigned_classes)
+     VALUES ($1, $2, $3, $4)
+     RETURNING id, username, full_name, assigned_classes, is_active, created_at`,
+    [
+      input.username.trim().toLowerCase(),
+      input.fullName.trim(),
+      input.passwordHash,
+      JSON.stringify(input.assignedClasses),
+    ]
+  );
+  const r = rows[0];
+  return {
+    id: Number(r.id),
+    username: String(r.username),
+    fullName: String(r.full_name),
+    assignedClasses: Array.isArray(r.assigned_classes)
+      ? (r.assigned_classes as AssignedClass[])
+      : [],
+    isActive: Boolean(r.is_active),
+    createdAt:
+      r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+  };
+}
+
+export async function updateClassIncharge(
+  id: number,
+  updates: {
+    assignedClasses?: AssignedClass[];
+    isActive?: boolean;
+    passwordHash?: string;
+  }
+): Promise<boolean> {
+  const pool = getPgPool();
+  const { rowCount } = await pool.query(
+    `UPDATE reg_form.class_incharges SET
+       assigned_classes = COALESCE($2, assigned_classes),
+       is_active = COALESCE($3, is_active),
+       password_hash = COALESCE($4, password_hash)
+     WHERE id = $1`,
+    [
+      id,
+      updates.assignedClasses ? JSON.stringify(updates.assignedClasses) : null,
+      typeof updates.isActive === "boolean" ? updates.isActive : null,
+      updates.passwordHash || null,
+    ]
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+export async function deleteClassIncharge(id: number): Promise<boolean> {
+  const pool = getPgPool();
+  const { rowCount } = await pool.query(
+    `DELETE FROM reg_form.class_incharges WHERE id = $1`,
+    [id]
+  );
+  return (rowCount ?? 0) > 0;
 }
