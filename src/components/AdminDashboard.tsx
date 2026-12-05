@@ -34,11 +34,15 @@ export function AdminDashboard() {
   const [showQrModal, setShowQrModal] = useState(false);
 
   // Two-tier login state
-  const [loginStep, setLoginStep] = useState<"password" | "totp">("password");
-  const [username, setUsername] = useState("superadmin");
+  const [loginStep, setLoginStep] = useState<"password" | "totp" | "reset_password">(
+    "password"
+  );
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [preAuthToken, setPreAuthToken] = useState("");
   const [totpCode, setTotpCode] = useState("");
+  const [newResetPass, setNewResetPass] = useState("");
+  const [confirmResetPass, setConfirmResetPass] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState("");
   const [loginLoading, setLoginLoading] = useState(false);
@@ -68,7 +72,6 @@ export function AdminDashboard() {
   const [incharges, setIncharges] = useState<ClassInchargeUser[]>([]);
   const [newInchargeName, setNewInchargeName] = useState("");
   const [newInchargeUser, setNewInchargeUser] = useState("");
-  const [newInchargePass, setNewInchargePass] = useState("");
   const [pickCourse, setPickCourse] = useState<string>(COURSE_OPTIONS[0]);
   const [pickYear, setPickYear] = useState<string>("ALL");
   const [assignedList, setAssignedList] = useState<AssignedClass[]>([]);
@@ -153,6 +156,12 @@ export function AdminDashboard() {
         setPassword("");
         return;
       }
+      if (json.step === "password_reset_required" && json.preAuthToken) {
+        setPreAuthToken(json.preAuthToken);
+        setLoginStep("reset_password");
+        setPassword("");
+        return;
+      }
       if (json.authenticated && json.session) {
         setSession(json.session);
         setPassword("");
@@ -191,6 +200,48 @@ export function AdminDashboard() {
       setTotpQrUrl(authJson.totpQrUrl || "");
       await fetchStudents();
       await fetchIncharges();
+    } catch {
+      setLoginError("Network error. Please try again.");
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleResetPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError("");
+    if (newResetPass.length < 8) {
+      setLoginError("New password must be at least 8 characters.");
+      return;
+    }
+    if (newResetPass !== confirmResetPass) {
+      setLoginError("Passwords do not match.");
+      return;
+    }
+    setLoginLoading(true);
+    try {
+      const res = await fetch("/api/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          step: "reset_password",
+          preAuthToken,
+          newPassword: newResetPass,
+        }),
+      });
+      const json = (await res.json()) as {
+        authenticated?: boolean;
+        session?: SessionInfo;
+        error?: string;
+      };
+      if (!res.ok || !json.authenticated || !json.session) {
+        setLoginError(json.error || "Failed to reset password.");
+        return;
+      }
+      setSession(json.session);
+      setNewResetPass("");
+      setConfirmResetPass("");
+      await fetchStudents();
     } catch {
       setLoginError("Network error. Please try again.");
     } finally {
@@ -467,12 +518,12 @@ export function AdminDashboard() {
         body: JSON.stringify({
           fullName: newInchargeName,
           username: newInchargeUser,
-          password: newInchargePass,
           assignedClasses: assignedList,
         }),
       });
       const json = (await res.json()) as {
         incharge?: ClassInchargeUser;
+        defaultPassword?: string;
         error?: string;
       };
       if (!res.ok || !json.incharge) {
@@ -482,9 +533,12 @@ export function AdminDashboard() {
       setIncharges((prev) => [json.incharge!, ...prev]);
       setNewInchargeName("");
       setNewInchargeUser("");
-      setNewInchargePass("");
       setAssignedList([]);
-      setInchargeMsg(`Created Class Incharge "${json.incharge.username}".`);
+      setInchargeMsg(
+        `Created "${json.incharge.username}" with default password "${
+          json.defaultPassword || "Welcome@123"
+        }" (must reset on first login).`
+      );
     } finally {
       setInchargeSaving(false);
     }
@@ -500,6 +554,27 @@ export function AdminDashboard() {
       setIncharges((prev) =>
         prev.map((u) => (u.id === user.id ? { ...u, isActive: !u.isActive } : u))
       );
+    }
+  };
+
+  const handleResetInchargePassword = async (user: ClassInchargeUser) => {
+    if (
+      !window.confirm(
+        `Reset password for "${user.username}" back to default (Welcome@123)? They will be required to change it on next login.`
+      )
+    ) {
+      return;
+    }
+    const res = await fetch("/api/admin/incharges", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: user.id, resetToDefault: true }),
+    });
+    if (res.ok) {
+      setIncharges((prev) =>
+        prev.map((u) => (u.id === user.id ? { ...u, mustResetPassword: true } : u))
+      );
+      setInchargeMsg(`Password for "${user.username}" reset to default (Welcome@123).`);
     }
   };
 
@@ -559,8 +634,10 @@ export function AdminDashboard() {
 
           <div className="admin-tier-badge">
             {loginStep === "password"
-              ? "Tier 1 · Credentials Verification"
-              : "Tier 2 · Superadmin Authenticator 2FA"}
+              ? "Tier 1 · Email & Password Verification"
+              : loginStep === "totp"
+                ? "Tier 2 · Superadmin Authenticator 2FA"
+                : "First-Time Login · Set New Password"}
           </div>
 
           {loginError && <div className="alert-banner error-banner">{loginError}</div>}
@@ -568,11 +645,12 @@ export function AdminDashboard() {
           {loginStep === "password" ? (
             <form onSubmit={handlePasswordSubmit}>
               <div className="field-group">
-                <label htmlFor="admin-user">Username</label>
+                <label htmlFor="admin-user">Email ID</label>
                 <input
                   id="admin-user"
-                  type="text"
-                  autoComplete="username"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="Enter your email ID"
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
@@ -641,7 +719,7 @@ export function AdminDashboard() {
                 {loginLoading ? "Verifying..." : "Sign In →"}
               </button>
             </form>
-          ) : (
+          ) : loginStep === "totp" ? (
             <form onSubmit={handleTotpSubmit}>
               <p className="field-hint" style={{ marginTop: 0, marginBottom: "12px" }}>
                 Enter the 6-digit code from your Authenticator app.
@@ -679,6 +757,69 @@ export function AdminDashboard() {
                   disabled={loginLoading || totpCode.length !== 6}
                 >
                   {loginLoading ? "Verifying..." : "Verify & Login"}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={handleResetPasswordSubmit}>
+              <p className="field-hint" style={{ marginTop: 0, marginBottom: "12px" }}>
+                For your security, you must change the default password before accessing
+                the Class Incharge portal.
+              </p>
+              <div className="field-group">
+                <label htmlFor="new-reset-pass">New Password (min 8 characters)</label>
+                <div className="password-input-wrap">
+                  <input
+                    id="new-reset-pass"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    placeholder="Enter new strong password"
+                    minLength={8}
+                    required
+                    value={newResetPass}
+                    onChange={(e) => setNewResetPass(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="password-toggle-btn"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword ? "Hide" : "Show"}
+                  </button>
+                </div>
+              </div>
+              <div className="field-group">
+                <label htmlFor="confirm-reset-pass">Confirm New Password</label>
+                <input
+                  id="confirm-reset-pass"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  placeholder="Re-enter new password"
+                  minLength={8}
+                  required
+                  value={confirmResetPass}
+                  onChange={(e) => setConfirmResetPass(e.target.value)}
+                />
+              </div>
+              <div style={{ display: "flex", gap: "8px" }}>
+                <button
+                  type="button"
+                  className="btn-outline"
+                  onClick={() => {
+                    setLoginStep("password");
+                    setLoginError("");
+                  }}
+                >
+                  ← Back
+                </button>
+                <button
+                  type="submit"
+                  className="btn-success"
+                  style={{ flex: 1 }}
+                  disabled={loginLoading}
+                >
+                  {loginLoading ? "Saving..." : "Set Password & Sign In"}
                 </button>
               </div>
             </form>
@@ -1259,7 +1400,7 @@ export function AdminDashboard() {
               {inchargeMsg && <div className="alert-banner">{inchargeMsg}</div>}
 
               <form onSubmit={handleCreateIncharge}>
-                <div className="grid-3">
+                <div className="grid-2">
                   <div className="field-group">
                     <label>Full Name *</label>
                     <input
@@ -1271,26 +1412,20 @@ export function AdminDashboard() {
                     />
                   </div>
                   <div className="field-group">
-                    <label>Username *</label>
+                    <label>Email ID (Username) *</label>
                     <input
-                      type="text"
+                      type="email"
                       required
-                      placeholder="e.g. cse_incharge"
+                      placeholder="e.g. incharge@gpcb.edu.in"
                       value={newInchargeUser}
                       onChange={(e) => setNewInchargeUser(e.target.value.toLowerCase())}
                     />
                   </div>
-                  <div className="field-group">
-                    <label>Password (min 8 chars) *</label>
-                    <input
-                      type="password"
-                      required
-                      minLength={8}
-                      placeholder="Strong password"
-                      value={newInchargePass}
-                      onChange={(e) => setNewInchargePass(e.target.value)}
-                    />
-                  </div>
+                </div>
+                <div className="alert-banner" style={{ marginBottom: "14px" }}>
+                  <strong>Default Password:</strong> <code>Welcome@123</code> will be
+                  assigned automatically. The Class Incharge will be forced to reset it on
+                  their first login.
                 </div>
 
                 <div className="sub-section-title">Assign Classes *</div>
@@ -1369,14 +1504,19 @@ export function AdminDashboard() {
                         <div>
                           <h3 style={{ margin: 0 }}>{u.fullName}</h3>
                           <div className="field-hint" style={{ margin: 0 }}>
-                            Username: <strong>{u.username}</strong>
+                            Email: <strong>{u.username}</strong>
                           </div>
                         </div>
-                        <span
-                          className={`status-pill ${u.isActive ? "pill-ok" : "pill-danger"}`}
-                        >
-                          {u.isActive ? "Active" : "Disabled"}
-                        </span>
+                        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                          {u.mustResetPassword && (
+                            <span className="status-pill pill-info">Reset Pending</span>
+                          )}
+                          <span
+                            className={`status-pill ${u.isActive ? "pill-ok" : "pill-danger"}`}
+                          >
+                            {u.isActive ? "Active" : "Disabled"}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="assigned-pills">
@@ -1397,6 +1537,13 @@ export function AdminDashboard() {
                           onClick={() => handleToggleIncharge(u)}
                         >
                           {u.isActive ? "Disable" : "Enable"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-outline btn-sm"
+                          onClick={() => handleResetInchargePassword(u)}
+                        >
+                          Reset Password
                         </button>
                         <button
                           type="button"

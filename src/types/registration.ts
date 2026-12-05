@@ -96,5 +96,6 @@ export interface ClassInchargeUser {
   fullName: string;
   assignedClasses: AssignedClass[];
   isActive: boolean;
+  mustResetPassword: boolean;
   createdAt: string;
 }

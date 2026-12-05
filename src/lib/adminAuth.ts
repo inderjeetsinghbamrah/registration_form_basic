@@ -136,13 +136,18 @@ export function verifyTotpCode(inputCode: string): boolean {
   return false;
 }
 
+export const DEFAULT_INCHARGE_PASSWORD =
+  process.env.DEFAULT_INCHARGE_PASSWORD || "Welcome@123";
+
 export function verifySuperadminPassword(username: string, password: string): boolean {
-  const expectedUser = process.env.SUPERADMIN_USERNAME || "superadmin";
+  const expectedUser = (
+    process.env.SUPERADMIN_USERNAME || "inderjeetsinghit@gmail.com"
+  ).toLowerCase();
   const expectedPass = process.env.SUPERADMIN_PASSWORD;
   if (!expectedPass) return false;
 
   return (
-    timingSafeEqualStr(username.trim(), expectedUser) &&
+    timingSafeEqualStr(username.trim().toLowerCase(), expectedUser) &&
     timingSafeEqualStr(password, expectedPass)
   );
 }
@@ -200,7 +205,7 @@ export function canAccessStudent(
 
 export function getTotpQrUrl(): string {
   const secret = process.env.SUPERADMIN_TOTP_SECRET || "";
-  const user = process.env.SUPERADMIN_USERNAME || "superadmin";
+  const user = process.env.SUPERADMIN_USERNAME || "inderjeetsinghit@gmail.com";
   const issuer = "GPCB-Registration-Admin";
   const otpauth = `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(
     user

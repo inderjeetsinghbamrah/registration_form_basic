@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { getAdminSession, hashPassword } from "@/lib/adminAuth";
+import {
+  DEFAULT_INCHARGE_PASSWORD,
+  getAdminSession,
+  hashPassword,
+} from "@/lib/adminAuth";
 import {
   createClassIncharge,
   deleteClassIncharge,
@@ -53,30 +57,22 @@ export async function POST(request: Request) {
     const body = (await request.json()) as {
       username?: string;
       fullName?: string;
-      password?: string;
       assignedClasses?: unknown;
     };
 
     const username = String(body.username || "").trim().toLowerCase();
     const fullName = String(body.fullName || "").trim();
-    const password = String(body.password || "");
     const assignedClasses = sanitizeClasses(body.assignedClasses);
 
-    if (!/^[a-z0-9_.-]{3,40}$/.test(username)) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username) || username.length > 120) {
       return NextResponse.json(
-        { error: "Username must be 3–40 lowercase letters, numbers, or _ . -" },
+        { error: "Username must be a valid Email ID." },
         { status: 400 }
       );
     }
     if (fullName.length < 2) {
       return NextResponse.json(
         { error: "Full name is required." },
-        { status: 400 }
-      );
-    }
-    if (password.length < 8) {
-      return NextResponse.json(
-        { error: "Password must be at least 8 characters." },
         { status: 400 }
       );
     }
@@ -90,11 +86,14 @@ export async function POST(request: Request) {
     const created = await createClassIncharge({
       username,
       fullName,
-      passwordHash: hashPassword(password),
+      passwordHash: hashPassword(DEFAULT_INCHARGE_PASSWORD),
       assignedClasses,
     });
 
-    return NextResponse.json({ incharge: created }, { status: 201 });
+    return NextResponse.json(
+      { incharge: created, defaultPassword: DEFAULT_INCHARGE_PASSWORD },
+      { status: 201 }
+    );
   } catch (error) {
     const msg = error instanceof Error ? error.message : "";
     if (msg.includes("unique") || msg.includes("duplicate")) {
@@ -122,7 +121,7 @@ export async function PATCH(request: Request) {
       id?: number;
       assignedClasses?: unknown;
       isActive?: boolean;
-      newPassword?: string;
+      resetToDefault?: boolean;
     };
 
     const id = Number(body.id);
@@ -135,10 +134,10 @@ export async function PATCH(request: Request) {
         ? sanitizeClasses(body.assignedClasses)
         : undefined,
       isActive: typeof body.isActive === "boolean" ? body.isActive : undefined,
-      passwordHash:
-        body.newPassword && body.newPassword.length >= 8
-          ? hashPassword(body.newPassword)
-          : undefined,
+      passwordHash: body.resetToDefault
+        ? hashPassword(DEFAULT_INCHARGE_PASSWORD)
+        : undefined,
+      mustResetPassword: body.resetToDefault ? true : undefined,
     });
 
     if (!ok) {

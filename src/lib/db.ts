@@ -675,7 +675,7 @@ export async function adminUpdateStudent(
 export async function listClassIncharges(): Promise<ClassInchargeUser[]> {
   const pool = getPgPool();
   const { rows } = await pool.query(
-    `SELECT id, username, full_name, assigned_classes, is_active, created_at
+    `SELECT id, username, full_name, assigned_classes, is_active, must_reset_password, created_at
      FROM reg_form.class_incharges
      ORDER BY created_at DESC`
   );
@@ -687,6 +687,7 @@ export async function listClassIncharges(): Promise<ClassInchargeUser[]> {
       ? (r.assigned_classes as AssignedClass[])
       : [],
     isActive: Boolean(r.is_active),
+    mustResetPassword: Boolean(r.must_reset_password),
     createdAt:
       r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
   }));
@@ -699,10 +700,11 @@ export async function findClassInchargeForLogin(username: string): Promise<{
   passwordHash: string;
   assignedClasses: AssignedClass[];
   isActive: boolean;
+  mustResetPassword: boolean;
 } | null> {
   const pool = getPgPool();
   const { rows } = await pool.query(
-    `SELECT id, username, full_name, password_hash, assigned_classes, is_active
+    `SELECT id, username, full_name, password_hash, assigned_classes, is_active, must_reset_password
      FROM reg_form.class_incharges
      WHERE LOWER(username) = LOWER($1)
      LIMIT 1`,
@@ -719,6 +721,7 @@ export async function findClassInchargeForLogin(username: string): Promise<{
       ? (r.assigned_classes as AssignedClass[])
       : [],
     isActive: Boolean(r.is_active),
+    mustResetPassword: Boolean(r.must_reset_password),
   };
 }
 
@@ -730,9 +733,9 @@ export async function createClassIncharge(input: {
 }): Promise<ClassInchargeUser> {
   const pool = getPgPool();
   const { rows } = await pool.query(
-    `INSERT INTO reg_form.class_incharges (username, full_name, password_hash, assigned_classes)
-     VALUES ($1, $2, $3, $4)
-     RETURNING id, username, full_name, assigned_classes, is_active, created_at`,
+    `INSERT INTO reg_form.class_incharges (username, full_name, password_hash, assigned_classes, must_reset_password)
+     VALUES ($1, $2, $3, $4, TRUE)
+     RETURNING id, username, full_name, assigned_classes, is_active, must_reset_password, created_at`,
     [
       input.username.trim().toLowerCase(),
       input.fullName.trim(),
@@ -749,6 +752,7 @@ export async function createClassIncharge(input: {
       ? (r.assigned_classes as AssignedClass[])
       : [],
     isActive: Boolean(r.is_active),
+    mustResetPassword: Boolean(r.must_reset_password),
     createdAt:
       r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
   };
@@ -760,6 +764,7 @@ export async function updateClassIncharge(
     assignedClasses?: AssignedClass[];
     isActive?: boolean;
     passwordHash?: string;
+    mustResetPassword?: boolean;
   }
 ): Promise<boolean> {
   const pool = getPgPool();
@@ -767,14 +772,32 @@ export async function updateClassIncharge(
     `UPDATE reg_form.class_incharges SET
        assigned_classes = COALESCE($2, assigned_classes),
        is_active = COALESCE($3, is_active),
-       password_hash = COALESCE($4, password_hash)
+       password_hash = COALESCE($4, password_hash),
+       must_reset_password = COALESCE($5, must_reset_password)
      WHERE id = $1`,
     [
       id,
       updates.assignedClasses ? JSON.stringify(updates.assignedClasses) : null,
       typeof updates.isActive === "boolean" ? updates.isActive : null,
       updates.passwordHash || null,
+      typeof updates.mustResetPassword === "boolean"
+        ? updates.mustResetPassword
+        : null,
     ]
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+export async function completeInchargePasswordReset(
+  username: string,
+  newPasswordHash: string
+): Promise<boolean> {
+  const pool = getPgPool();
+  const { rowCount } = await pool.query(
+    `UPDATE reg_form.class_incharges
+     SET password_hash = $2, must_reset_password = FALSE
+     WHERE LOWER(username) = LOWER($1)`,
+    [username.trim(), newPasswordHash]
   );
   return (rowCount ?? 0) > 0;
 }

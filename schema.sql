@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS reg_form.class_incharges (
   password_hash TEXT NOT NULL,
   assigned_classes JSONB NOT NULL DEFAULT '[]'::jsonb,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  must_reset_password BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
