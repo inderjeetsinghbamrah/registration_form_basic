@@ -55,6 +55,10 @@ export function AdminDashboard() {
   const [statusFilter, setStatusFilter] = useState<
     "ALL" | "ACTIVE" | "UNLOCKED" | "DISABLED"
   >("ALL");
+  const [sortBy, setSortBy] = useState<
+    "submittedAt" | "studentName" | "boardRollNumber" | "courseName" | "currentYear" | "status"
+  >("submittedAt");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [printStudent, setPrintStudent] = useState<RegistrationRecord | null>(null);
   const [editStudent, setEditStudent] = useState<RegistrationRecord | null>(null);
   const [editSaving, setEditSaving] = useState(false);
@@ -337,6 +341,41 @@ export function AdminDashboard() {
     });
   }, [students, search, courseFilter, statusFilter]);
 
+  const sortedStudents = useMemo(() => {
+    const getStatusRank = (s: RegistrationRecord) =>
+      s.isDisabled ? 2 : s.canEdit ? 1 : 0;
+
+    return [...filteredStudents].sort((a, b) => {
+      let cmp = 0;
+      if (sortBy === "status") {
+        cmp = getStatusRank(a) - getStatusRank(b);
+      } else {
+        const valA = String(a[sortBy] || "").toLowerCase();
+        const valB = String(b[sortBy] || "").toLowerCase();
+        cmp = valA.localeCompare(valB, undefined, { numeric: true });
+      }
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+  }, [filteredStudents, sortBy, sortDir]);
+
+  const toggleSort = (
+    col: "submittedAt" | "studentName" | "boardRollNumber" | "courseName" | "currentYear" | "status"
+  ) => {
+    if (sortBy === col) {
+      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setSortBy(col);
+      setSortDir("asc");
+    }
+  };
+
+  const renderSortArrow = (
+    col: "submittedAt" | "studentName" | "boardRollNumber" | "courseName" | "currentYear" | "status"
+  ) => {
+    if (sortBy !== col) return " ↕";
+    return sortDir === "asc" ? " ↑" : " ↓";
+  };
+
   const handleExportCsv = () => {
     const headers = [
       "Reference No",
@@ -543,9 +582,10 @@ export function AdminDashboard() {
     return (
       <div className="admin-login-shell">
         <div className="admin-login-card">
-          <p className="field-hint" style={{ textAlign: "center", margin: 0 }}>
-            Checking admin session...
-          </p>
+          <div className="loading-box">
+            <span className="spinner" aria-hidden="true" />
+            <span>Checking admin session...</span>
+          </div>
         </div>
       </div>
     );
@@ -888,12 +928,15 @@ export function AdminDashboard() {
             {bannerMsg && <div className="alert-banner error-banner">{bannerMsg}</div>}
 
             {loadingList && students.length === 0 ? (
-              <div className="tab-panel">Loading registrations...</div>
-            ) : filteredStudents.length === 0 ? (
+              <div className="tab-panel loading-box">
+                <span className="spinner" aria-hidden="true" />
+                <span>Loading registrations...</span>
+              </div>
+            ) : sortedStudents.length === 0 ? (
               <div className="tab-panel">No matching student registrations found.</div>
             ) : viewMode === "cards" ? (
               <div className="admin-cards-grid">
-                {filteredStudents.map((s) => {
+                {sortedStudents.map((s) => {
                   const busy = actionBusy === s.referenceNo;
                   return (
                     <article
@@ -917,8 +960,8 @@ export function AdminDashboard() {
                           <div>
                             <h3>{s.studentName}</h3>
                             <div className="field-hint" style={{ margin: 0 }}>
-                              Class Roll: <strong>{s.classRollNumber || "—"}</strong> ·
-                              Board Roll: <strong>{s.boardRollNumber}</strong>
+                              <strong>{s.classRollNumber || "—"}</strong> · Board Roll:{" "}
+                              <strong>{s.boardRollNumber}</strong>
                             </div>
                           </div>
                         </div>
@@ -1071,18 +1114,28 @@ export function AdminDashboard() {
                 <table className="admin-table">
                   <thead>
                     <tr>
-                      <th>Student</th>
-                      <th>Board Roll</th>
-                      <th>Course / Batch</th>
-                      <th>Year / Sem</th>
+                      <th className="sortable-th" onClick={() => toggleSort("studentName")}>
+                        Student{renderSortArrow("studentName")}
+                      </th>
+                      <th className="sortable-th" onClick={() => toggleSort("boardRollNumber")}>
+                        Board Roll{renderSortArrow("boardRollNumber")}
+                      </th>
+                      <th className="sortable-th" onClick={() => toggleSort("courseName")}>
+                        Course / Batch{renderSortArrow("courseName")}
+                      </th>
+                      <th className="sortable-th" onClick={() => toggleSort("currentYear")}>
+                        Year / Sem{renderSortArrow("currentYear")}
+                      </th>
                       <th>Mobile</th>
                       <th>Fee</th>
-                      <th>Status</th>
+                      <th className="sortable-th" onClick={() => toggleSort("status")}>
+                        Status{renderSortArrow("status")}
+                      </th>
                       <th>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredStudents.map((s) => {
+                    {sortedStudents.map((s) => {
                       const busy = actionBusy === s.referenceNo;
                       return (
                         <tr
@@ -1092,7 +1145,7 @@ export function AdminDashboard() {
                           <td>
                             <strong>{s.studentName}</strong>
                             <div className="field-hint" style={{ margin: 0 }}>
-                              Class Roll: {s.classRollNumber || "—"}
+                              {s.classRollNumber || "—"}
                             </div>
                           </td>
                           <td>{s.boardRollNumber}</td>

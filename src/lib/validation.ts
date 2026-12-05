@@ -430,6 +430,13 @@ export function validateField(
       }
       return "";
 
+    case "classRollNumber":
+      if (!val) return "Class Roll Number is required.";
+      if (!/^\d+\/\d+$/.test(val)) {
+        return "Use number/number format (e.g. 202/26).";
+      }
+      return "";
+
     case "studentName":
     case "fatherName":
     case "motherName":

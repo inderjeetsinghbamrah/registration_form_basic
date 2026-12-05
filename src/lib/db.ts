@@ -534,6 +534,21 @@ export async function adminUpdateStudent(
     ...data,
   };
 
+  if (
+    data.boardRollNumber &&
+    data.boardRollNumber.trim().toLowerCase() !== existing.boardRollNumber.trim().toLowerCase()
+  ) {
+    const dup = await pool.query(
+      `SELECT reference_no FROM reg_form.student_registrations
+       WHERE LOWER(TRIM(board_roll_number)) = LOWER(TRIM($1)) AND reference_no <> $2
+       LIMIT 1`,
+      [data.boardRollNumber, referenceNo]
+    );
+    if (dup.rows.length > 0) {
+      throw new Error("This Board Roll Number is already registered to another student.");
+    }
+  }
+
   const query = `
     UPDATE reg_form.student_registrations SET
       course_name = $2,

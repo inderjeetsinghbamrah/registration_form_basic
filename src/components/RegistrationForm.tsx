@@ -338,6 +338,9 @@ export function RegistrationForm() {
 
   const switchTab = (nextIndex: number) => {
     const clamped = Math.max(0, Math.min(5, nextIndex));
+    if (clamped > 0 && !editingUnlockedRef && (existingRecord || rollDisabledMsg)) {
+      return;
+    }
     setCurrentTab(clamped);
     setSubmittedRef(null);
     setSubmittedAt(null);
@@ -931,12 +934,13 @@ export function RegistrationForm() {
                     <input
                       type="text"
                       id="classRollNumber"
-                      placeholder="e.g. 260101"
-                      inputMode="numeric"
+                      placeholder="e.g. 202/26"
+                      inputMode="text"
                       value={data.classRollNumber}
                       className={errors.classRollNumber ? "invalid" : ""}
                       onChange={(e) => updateField("classRollNumber", e.target.value)}
                     />
+                    <span className="field-hint">Format: number/number (e.g. 202/26)</span>
                     {errors.classRollNumber && (
                       <div className="error-msg">{errors.classRollNumber}</div>
                     )}
@@ -961,7 +965,10 @@ export function RegistrationForm() {
                       onBlur={(e) => checkExistingBoardRoll(e.target.value)}
                     />
                     {checkingRoll && (
-                      <span className="field-hint">Checking registration status...</span>
+                      <span className="field-hint spinner-inline">
+                        <span className="spinner spinner-sm" aria-hidden="true" />
+                        Checking registration status...
+                      </span>
                     )}
                     {editingUnlockedRef && (
                       <span className="field-hint" style={{ color: "var(--success)" }}>
@@ -2390,7 +2397,14 @@ export function RegistrationForm() {
                   className="btn-primary"
                   disabled={lookupLoading}
                 >
-                  {lookupLoading ? "Searching..." : "Find Form"}
+                  {lookupLoading ? (
+                    <span className="spinner-inline">
+                      <span className="spinner spinner-sm spinner-white" aria-hidden="true" />
+                      Searching...
+                    </span>
+                  ) : (
+                    "Find Form"
+                  )}
                 </button>
               </form>
 
