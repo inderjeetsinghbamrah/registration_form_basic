@@ -1597,6 +1597,55 @@ body:has(.admin-page-wrapper) {
   font-weight: 500;
 }
 
+/* Complete 42-Field Admin Edit Modal */
+.admin-full-edit-modal {
+  max-width: 960px !important;
+  max-height: 92dvh !important;
+}
+
+.admin-full-edit-body {
+  padding: 18px 20px 0;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.edit-section-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--primary-dark);
+  background: var(--primary-soft);
+  border-left: 4px solid var(--primary);
+  padding: 7px 12px;
+  margin: 18px 0 14px;
+  border-radius: 0 6px 6px 0;
+}
+
+.edit-section-title:first-of-type {
+  margin-top: 4px;
+}
+
+.grid-4-compact {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0 12px;
+}
+
+@media (min-width: 640px) {
+  .grid-4-compact {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.admin-edit-sticky-foot {
+  position: sticky;
+  bottom: 0;
+  margin: 16px -20px 0;
+  padding: 12px 20px;
+  background: var(--surface);
+  border-top: 1px solid var(--border-light);
+  z-index: 10;
+}
+
 /* Class Incharge Assignment */
 .assign-class-row {
   display: grid;

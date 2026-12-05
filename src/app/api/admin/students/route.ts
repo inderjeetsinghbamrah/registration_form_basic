@@ -8,6 +8,11 @@ import {
   setStudentDisabled,
   setStudentEditLock,
 } from "@/lib/db";
+import {
+  INITIAL_FORM_DATA,
+  sanitizeExtraQualifications,
+  validateRegistration,
+} from "@/lib/validation";
 import type { RegistrationFormData } from "@/types/registration";
 
 export async function GET() {
@@ -115,12 +120,44 @@ export async function PUT(request: Request) {
       );
     }
 
-    const updated = await adminUpdateStudent(referenceNo, body.updates);
+    const payload: RegistrationFormData = { ...target };
+    for (const key of Object.keys(INITIAL_FORM_DATA) as Array<keyof RegistrationFormData>) {
+      if (key === "extraQualifications") continue;
+      if (typeof body.updates[key] === "string") {
+        (payload as unknown as Record<string, string>)[key] = body.updates[key];
+      }
+    }
+    if (Array.isArray(body.updates.extraQualifications)) {
+      payload.extraQualifications = sanitizeExtraQualifications(
+        body.updates.extraQualifications
+      );
+    }
+
+    const { fieldErrors, extraQualErrors } = validateRegistration(payload);
+    if (
+      Object.keys(fieldErrors).length > 0 ||
+      Object.keys(extraQualErrors).length > 0
+    ) {
+      return NextResponse.json(
+        {
+          error: "Validation failed. Please fix highlighted fields.",
+          errors: fieldErrors,
+          extraQualErrors,
+        },
+        { status: 400 }
+      );
+    }
+
+    const updated = await adminUpdateStudent(referenceNo, payload);
     if (!updated) {
       return NextResponse.json({ error: "Failed to update student." }, { status: 500 });
     }
     return NextResponse.json({ student: updated });
   } catch (error) {
+    const msg = error instanceof Error ? error.message : "";
+    if (msg.includes("Board Roll Number")) {
+      return NextResponse.json({ error: msg }, { status: 409 });
+    }
     console.error("Admin edit student error:", error);
     return NextResponse.json(
       { error: "Failed to save student changes." },

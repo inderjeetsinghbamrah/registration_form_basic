@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { AdminEditModal } from "@/components/AdminEditModal";
 import { PrintableForm } from "@/components/PrintableForm";
 import { COURSE_OPTIONS } from "@/lib/validation";
 import type {
@@ -61,7 +62,6 @@ export function AdminDashboard() {
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [printStudent, setPrintStudent] = useState<RegistrationRecord | null>(null);
   const [editStudent, setEditStudent] = useState<RegistrationRecord | null>(null);
-  const [editSaving, setEditSaving] = useState(false);
   const [bannerMsg, setBannerMsg] = useState("");
 
   // Class Incharge management state (Superadmin only)
@@ -234,59 +234,6 @@ export function AdminDashboard() {
       );
     } finally {
       setActionBusy(null);
-    }
-  };
-
-  const handleSaveEdit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editStudent) return;
-    setEditSaving(true);
-    setBannerMsg("");
-    try {
-      const res = await fetch("/api/admin/students", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          referenceNo: editStudent.referenceNo,
-          updates: {
-            studentName: editStudent.studentName,
-            fatherName: editStudent.fatherName,
-            motherName: editStudent.motherName,
-            courseName: editStudent.courseName,
-            batch: editStudent.batch,
-            admissionType: editStudent.admissionType,
-            currentYear: editStudent.currentYear,
-            semester: editStudent.semester,
-            classRollNumber: editStudent.classRollNumber,
-            boardRollNumber: editStudent.boardRollNumber,
-            feeCategory: editStudent.feeCategory,
-            tuitionFees: editStudent.tuitionFees,
-            studentMobile: editStudent.studentMobile,
-            fatherMobile: editStudent.fatherMobile,
-            email: editStudent.email,
-            district: editStudent.district,
-            state: editStudent.state,
-            pinCode: editStudent.pinCode,
-            aadhaar: editStudent.aadhaar,
-          },
-        }),
-      });
-      const json = (await res.json()) as {
-        student?: RegistrationRecord;
-        error?: string;
-      };
-      if (!res.ok || !json.student) {
-        setBannerMsg(json.error || "Failed to update student.");
-        return;
-      }
-      setStudents((prev) =>
-        prev.map((s) =>
-          s.referenceNo === json.student!.referenceNo ? json.student! : s
-        )
-      );
-      setEditStudent(null);
-    } finally {
-      setEditSaving(false);
     }
   };
 
@@ -1468,144 +1415,18 @@ export function AdminDashboard() {
         )}
       </main>
 
-      {/* Edit Student Modal */}
+      {/* Complete 42-Field Edit Student Modal */}
       {editStudent && (
-        <div
-          className="crop-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Edit student registration"
-        >
-          <div className="crop-modal" style={{ maxWidth: "680px" }}>
-            <div className="crop-modal-head">
-              <h3>Edit Student ({editStudent.referenceNo})</h3>
-              <button
-                type="button"
-                className="btn-text btn-sm"
-                onClick={() => setEditStudent(null)}
-              >
-                ✕ Close
-              </button>
-            </div>
-
-            <form
-              onSubmit={handleSaveEdit}
-              style={{ padding: "16px", overflowY: "auto", maxHeight: "78vh" }}
-            >
-              <div className="grid-2">
-                <div className="field-group">
-                  <label>Student Name</label>
-                  <input
-                    type="text"
-                    required
-                    value={editStudent.studentName}
-                    onChange={(e) =>
-                      setEditStudent({ ...editStudent, studentName: e.target.value })
-                    }
-                  />
-                </div>
-                <div className="field-group">
-                  <label>Board Roll Number</label>
-                  <input
-                    type="text"
-                    required
-                    value={editStudent.boardRollNumber}
-                    onChange={(e) =>
-                      setEditStudent({ ...editStudent, boardRollNumber: e.target.value })
-                    }
-                  />
-                </div>
-                <div className="field-group">
-                  <label>Father&apos;s Name</label>
-                  <input
-                    type="text"
-                    required
-                    value={editStudent.fatherName}
-                    onChange={(e) =>
-                      setEditStudent({ ...editStudent, fatherName: e.target.value })
-                    }
-                  />
-                </div>
-                <div className="field-group">
-                  <label>Mother&apos;s Name</label>
-                  <input
-                    type="text"
-                    required
-                    value={editStudent.motherName}
-                    onChange={(e) =>
-                      setEditStudent({ ...editStudent, motherName: e.target.value })
-                    }
-                  />
-                </div>
-                <div className="field-group">
-                  <label>Course Name</label>
-                  <select
-                    value={editStudent.courseName}
-                    onChange={(e) =>
-                      setEditStudent({ ...editStudent, courseName: e.target.value })
-                    }
-                  >
-                    {COURSE_OPTIONS.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field-group">
-                  <label>Current Year</label>
-                  <select
-                    value={editStudent.currentYear}
-                    onChange={(e) =>
-                      setEditStudent({ ...editStudent, currentYear: e.target.value })
-                    }
-                  >
-                    <option value="1st Year">1st Year</option>
-                    <option value="2nd Year">2nd Year</option>
-                    <option value="3rd Year">3rd Year</option>
-                  </select>
-                </div>
-                <div className="field-group">
-                  <label>Student Mobile</label>
-                  <input
-                    type="tel"
-                    maxLength={10}
-                    value={editStudent.studentMobile}
-                    onChange={(e) =>
-                      setEditStudent({
-                        ...editStudent,
-                        studentMobile: e.target.value.replace(/\D/g, ""),
-                      })
-                    }
-                  />
-                </div>
-                <div className="field-group">
-                  <label>Email</label>
-                  <input
-                    type="email"
-                    value={editStudent.email}
-                    onChange={(e) =>
-                      setEditStudent({ ...editStudent, email: e.target.value })
-                    }
-                  />
-                </div>
-              </div>
-
-              <div className="crop-modal-foot" style={{ padding: "12px 0 0", background: "none" }}>
-                <button
-                  type="button"
-                  className="btn-outline"
-                  onClick={() => setEditStudent(null)}
-                >
-                  Cancel
-                </button>
-                <button type="submit" className="btn-primary" disabled={editSaving}>
-                  {editSaving ? "Saving..." : "Save Changes"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <AdminEditModal
+          student={editStudent}
+          onClose={() => setEditStudent(null)}
+          onSaved={(updated) => {
+            setStudents((prev) =>
+              prev.map((s) => (s.referenceNo === updated.referenceNo ? updated : s))
+            );
+            setEditStudent(null);
+          }}
+        />
       )}
 
       {/* 2FA QR Code Modal */}
