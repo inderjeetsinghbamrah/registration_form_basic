@@ -4,6 +4,7 @@ import {
   findRegistrationByBoardRoll,
   listRegistrations,
   saveRegistration,
+  updateUnlockedRegistration,
 } from "@/lib/db";
 import {
   INITIAL_FORM_DATA,
@@ -125,6 +126,32 @@ export async function POST(request: Request) {
 
     const existing = await findRegistrationByBoardRoll(payload.boardRollNumber);
     if (existing) {
+      if (existing.isDisabled) {
+        return NextResponse.json(
+          {
+            error:
+              "This registration has been disabled by the administration. Please contact your Class Incharge.",
+          },
+          { status: 403 }
+        );
+      }
+      if (existing.canEdit) {
+        const updated = await updateUnlockedRegistration(existing.referenceNo, payload);
+        if (!updated) {
+          return NextResponse.json(
+            { error: "Unable to update unlocked registration." },
+            { status: 409 }
+          );
+        }
+        return NextResponse.json(
+          {
+            referenceNo: updated.referenceNo,
+            submittedAt: updated.submittedAt,
+            updated: true,
+          },
+          { status: 200 }
+        );
+      }
       return NextResponse.json(
         {
           error:

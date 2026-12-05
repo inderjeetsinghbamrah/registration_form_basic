@@ -80,4 +80,7 @@ export type RegistrationField = keyof Omit<RegistrationFormData, "extraQualifica
 export interface RegistrationRecord extends RegistrationFormData {
   referenceNo: string;
   submittedAt: string;
+  isDisabled?: boolean;
+  canEdit?: boolean;
+  unlockedAt?: string | null;
 }

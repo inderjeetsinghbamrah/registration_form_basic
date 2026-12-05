@@ -52,6 +52,16 @@ export async function POST(request: Request) {
       );
     }
 
+    if (record.isDisabled) {
+      return NextResponse.json(
+        {
+          error:
+            "This registration has been disabled by the administration. Please contact your Class Incharge.",
+        },
+        { status: 403 }
+      );
+    }
+
     return NextResponse.json({ record }, { status: 200 });
   } catch (error) {
     console.error("Lookup failed:", error);

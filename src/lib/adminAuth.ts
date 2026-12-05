@@ -1,0 +1,164 @@
+import crypto from "node:crypto";
+import { cookies } from "next/headers";
+
+export const ADMIN_COOKIE_NAME = "gpcb_admin_session";
+const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
+const PREAUTH_TTL_MS = 5 * 60 * 1000; // 5 minutes
+
+function getSessionSecret(): string {
+  const secret = process.env.ADMIN_SESSION_SECRET || process.env.ADMIN_API_SECRET || "";
+  if (secret.length < 16) {
+    throw new Error("ADMIN_SESSION_SECRET must be configured (min 16 chars).");
+  }
+  return secret;
+}
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function signPayload(payloadB64: string, purpose: string): string {
+  return crypto
+    .createHmac("sha256", `${getSessionSecret()}:${purpose}`)
+    .update(payloadB64)
+    .digest("base64url");
+}
+
+function createSignedToken(data: Record<string, unknown>, purpose: string): string {
+  const payloadB64 = Buffer.from(JSON.stringify(data), "utf8").toString("base64url");
+  const sig = signPayload(payloadB64, purpose);
+  return `${payloadB64}.${sig}`;
+}
+
+function verifySignedToken<T extends { exp: number }>(
+  token: string,
+  purpose: string
+): T | null {
+  if (!token || !token.includes(".")) return null;
+  const [payloadB64, sig] = token.split(".");
+  if (!payloadB64 || !sig) return null;
+
+  const expectedSig = signPayload(payloadB64, purpose);
+  if (!timingSafeEqualStr(sig, expectedSig)) return null;
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(payloadB64, "base64url").toString("utf8")
+    ) as T;
+    if (!parsed.exp || Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+// --- RFC 6238 TOTP (Base32 + HMAC-SHA1, 6 digits, 30s step) ---
+function base32ToBuffer(base32: string): Buffer {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const clean = base32.toUpperCase().replace(/=+$/, "").replace(/\s+/g, "");
+  let bits = 0;
+  let value = 0;
+  const out: number[] = [];
+
+  for (let i = 0; i < clean.length; i += 1) {
+    const idx = alphabet.indexOf(clean[i]);
+    if (idx === -1) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(out);
+}
+
+export function generateTotpCode(secretBase32: string, counterOffset = 0): string {
+  const key = base32ToBuffer(secretBase32);
+  const counter = Math.floor(Date.now() / 1000 / 30) + counterOffset;
+  const buf = Buffer.alloc(8);
+  buf.writeBigUInt64BE(BigInt(counter));
+
+  const hmac = crypto.createHmac("sha1", key).update(buf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const code =
+    ((hmac[offset] & 0x7f) << 24) |
+    ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) |
+    (hmac[offset + 3] & 0xff);
+
+  return String(code % 1_000_000).padStart(6, "0");
+}
+
+export function verifyTotpCode(inputCode: string): boolean {
+  const secret = process.env.SUPERADMIN_TOTP_SECRET;
+  if (!secret) return false;
+  const clean = inputCode.replace(/\s+/g, "");
+  if (!/^\d{6}$/.test(clean)) return false;
+
+  // Allow -1, 0, +1 time step (30s window) for minor clock drift
+  for (const offset of [-1, 0, 1]) {
+    const expected = generateTotpCode(secret, offset);
+    if (timingSafeEqualStr(clean, expected)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function verifyAdminPassword(username: string, password: string): boolean {
+  const expectedUser = process.env.SUPERADMIN_USERNAME || "superadmin";
+  const expectedPass = process.env.SUPERADMIN_PASSWORD;
+  if (!expectedPass) return false;
+
+  return (
+    timingSafeEqualStr(username.trim(), expectedUser) &&
+    timingSafeEqualStr(password, expectedPass)
+  );
+}
+
+export function createPreAuthToken(username: string): string {
+  return createSignedToken(
+    { u: username, exp: Date.now() + PREAUTH_TTL_MS },
+    "preauth"
+  );
+}
+
+export function verifyPreAuthToken(token: string): { u: string; exp: number } | null {
+  return verifySignedToken<{ u: string; exp: number }>(token, "preauth");
+}
+
+export function createSessionToken(username: string): string {
+  return createSignedToken(
+    { u: username, exp: Date.now() + SESSION_TTL_MS },
+    "session"
+  );
+}
+
+export async function getAdminSession(): Promise<{ username: string } | null> {
+  try {
+    const cookieStore = await cookies();
+    const token = cookieStore.get(ADMIN_COOKIE_NAME)?.value;
+    if (!token) return null;
+    const parsed = verifySignedToken<{ u: string; exp: number }>(token, "session");
+    if (!parsed) return null;
+    return { username: parsed.u };
+  } catch {
+    return null;
+  }
+}
+
+export function getTotpQrUrl(): string {
+  const secret = process.env.SUPERADMIN_TOTP_SECRET || "";
+  const user = process.env.SUPERADMIN_USERNAME || "superadmin";
+  const issuer = "GPCB-Registration-Admin";
+  const otpauth = `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(
+    user
+  )}?secret=${secret}&issuer=${encodeURIComponent(issuer)}`;
+  return `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(
+    otpauth
+  )}`;
+}

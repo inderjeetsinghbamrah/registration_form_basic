@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { PhotoCropModal } from "@/components/PhotoCropModal";
 import { PrintableForm } from "@/components/PrintableForm";
 import { ReviewSummary, getMissingRequiredCount } from "@/components/ReviewSummary";
@@ -56,9 +57,11 @@ export function RegistrationForm() {
   const [lookupError, setLookupError] = useState("");
   const [lookupRecord, setLookupRecord] = useState<RegistrationRecord | null>(null);
 
-  // Duplicate check on Board Roll Number (Field 5)
+  // Duplicate / unlocked edit check on Board Roll Number (Field 5)
   const [checkingRoll, setCheckingRoll] = useState(false);
   const [existingRecord, setExistingRecord] = useState<RegistrationRecord | null>(null);
+  const [rollDisabledMsg, setRollDisabledMsg] = useState("");
+  const [editingUnlockedRef, setEditingUnlockedRef] = useState<string | null>(null);
 
   const tabBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -339,6 +342,8 @@ export function RegistrationForm() {
     setSubmittedRef(null);
     setSubmittedAt(null);
     setExistingRecord(null);
+    setRollDisabledMsg("");
+    setEditingUnlockedRef(null);
     setSubmitError("");
     tabBtnRefs.current[clamped]?.scrollIntoView({
       behavior: "smooth",
@@ -352,17 +357,30 @@ export function RegistrationForm() {
 
   const checkExistingBoardRoll = async (roll: string): Promise<RegistrationRecord | null> => {
     const trimmed = roll.trim();
-    if (!trimmed) {
-      setExistingRecord(null);
+    if (!trimmed || editingUnlockedRef) {
+      if (!trimmed) {
+        setExistingRecord(null);
+        setRollDisabledMsg("");
+      }
       return null;
     }
     setCheckingRoll(true);
+    setRollDisabledMsg("");
     try {
       const res = await fetch("/api/registrations/lookup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ boardRollNumber: trimmed }),
       });
+      if (res.status === 403) {
+        const errJson = (await res.json()) as { error?: string };
+        setRollDisabledMsg(
+          errJson.error ||
+            "This registration is disabled. Please contact your Class Incharge."
+        );
+        setExistingRecord(null);
+        return null;
+      }
       if (res.ok) {
         const json = (await res.json()) as { record?: RegistrationRecord };
         if (json.record) {
@@ -379,6 +397,18 @@ export function RegistrationForm() {
     }
   };
 
+  const loadUnlockedRecordForEdit = (rec: RegistrationRecord) => {
+    setData({
+      ...INITIAL_FORM_DATA,
+      ...rec,
+      academicYear: rec.academicYear || getCurrentAcademicYear(),
+    });
+    setEditingUnlockedRef(rec.referenceNo);
+    setExistingRecord(null);
+    setErrors({});
+    setExtraQualErrors({});
+  };
+
   const handleNext = async () => {
     const tabErrors = validateTab(currentTab, data);
     let hasExtraErr = false;
@@ -391,9 +421,9 @@ export function RegistrationForm() {
       setErrors((prev) => ({ ...prev, ...tabErrors }));
       return;
     }
-    if (currentTab === 0) {
+    if (currentTab === 0 && !editingUnlockedRef) {
       const found = existingRecord || (await checkExistingBoardRoll(data.boardRollNumber));
-      if (found) {
+      if (found || rollDisabledMsg) {
         return;
       }
     }
@@ -410,6 +440,8 @@ export function RegistrationForm() {
     setSubmittedRef(null);
     setSubmittedAt(null);
     setExistingRecord(null);
+    setRollDisabledMsg("");
+    setEditingUnlockedRef(null);
     setSubmitError("");
     if (photoInputRef.current) photoInputRef.current.value = "";
     localStorage.removeItem(STORAGE_KEY);
@@ -452,6 +484,7 @@ export function RegistrationForm() {
 
       setSubmittedRef(json.referenceNo || "GPCB-2026-SAVED");
       setSubmittedAt(json.submittedAt || null);
+      setEditingUnlockedRef(null);
       localStorage.removeItem(STORAGE_KEY);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch {
@@ -566,16 +599,21 @@ export function RegistrationForm() {
                   <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
                 </div>
               </div>
-              <button
-                type="button"
-                className="header-reprint-btn"
-                onClick={() => {
-                  setLookupError("");
-                  setReprintOpen(true);
-                }}
-              >
-                Print Submitted Form
-              </button>
+              <div className="header-btn-row">
+                <button
+                  type="button"
+                  className="header-reprint-btn"
+                  onClick={() => {
+                    setLookupError("");
+                    setReprintOpen(true);
+                  }}
+                >
+                  Print Submitted Form
+                </button>
+                <Link href="/admin" className="header-reprint-btn">
+                  Superadmin
+                </Link>
+              </div>
             </div>
           </div>
         </div>
@@ -914,13 +952,21 @@ export function RegistrationForm() {
                       id="boardRollNumber"
                       placeholder="e.g. 261045012"
                       inputMode="numeric"
+                      readOnly={Boolean(editingUnlockedRef)}
                       value={data.boardRollNumber}
-                      className={errors.boardRollNumber ? "invalid" : ""}
+                      className={`${errors.boardRollNumber ? "invalid" : ""} ${
+                        editingUnlockedRef ? "input-readonly" : ""
+                      }`}
                       onChange={(e) => updateField("boardRollNumber", e.target.value)}
                       onBlur={(e) => checkExistingBoardRoll(e.target.value)}
                     />
                     {checkingRoll && (
                       <span className="field-hint">Checking registration status...</span>
+                    )}
+                    {editingUnlockedRef && (
+                      <span className="field-hint" style={{ color: "var(--success)" }}>
+                        Editing unlocked registration ({editingUnlockedRef})
+                      </span>
                     )}
                     {errors.boardRollNumber && (
                       <div className="error-msg">{errors.boardRollNumber}</div>
@@ -928,20 +974,50 @@ export function RegistrationForm() {
                   </div>
                 </div>
 
+                {rollDisabledMsg && (
+                  <div className="alert-banner error-banner" role="alert">
+                    <strong>Registration Disabled:</strong> {rollDisabledMsg}
+                  </div>
+                )}
+
                 {existingRecord && (
                   <div className="existing-reg-banner" role="alert">
                     <div className="existing-reg-title">
-                      Registration Already Exists for Board Roll No.{" "}
-                      <strong>{existingRecord.boardRollNumber}</strong>
+                      {existingRecord.canEdit
+                        ? `Registration Unlocked for Re-Editing (${existingRecord.boardRollNumber})`
+                        : `Registration Already Exists for Board Roll No. ${existingRecord.boardRollNumber}`}
                     </div>
                     <p className="existing-reg-text">
                       Student: <strong>{existingRecord.studentName}</strong> · Ref:{" "}
                       <strong>{existingRecord.referenceNo}</strong>
                       <br />
-                      Your form is already submitted. You can print your official PDF
-                      below. <strong>If you want to change anything, please contact your Class Incharge.</strong>
+                      {existingRecord.canEdit ? (
+                        <>
+                          Your Superadmin / Class Incharge has unlocked this form for
+                          corrections. Tap <strong>Load &amp; Edit Form</strong> below to
+                          update your details and re-submit.
+                        </>
+                      ) : (
+                        <>
+                          Your form is already submitted. You can print your official PDF
+                          below.{" "}
+                          <strong>
+                            If you want to change anything, please contact your Class
+                            Incharge.
+                          </strong>
+                        </>
+                      )}
                     </p>
                     <div className="existing-reg-actions">
+                      {existingRecord.canEdit && (
+                        <button
+                          type="button"
+                          className="btn-primary btn-sm"
+                          onClick={() => loadUnlockedRecordForEdit(existingRecord)}
+                        >
+                          Load &amp; Edit Form
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="btn-success btn-sm"

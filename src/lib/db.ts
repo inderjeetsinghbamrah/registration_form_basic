@@ -260,6 +260,14 @@ function mapRowToRecord(row: Record<string, unknown>, photoUrlOverride?: string)
     aadhaar: String(row.aadhaar || ""),
     apaarId: String(row.apaar_id || ""),
     voterCard: String(row.voter_card || ""),
+    isDisabled: Boolean(row.is_disabled),
+    canEdit: Boolean(row.can_edit),
+    unlockedAt:
+      row.unlocked_at instanceof Date
+        ? row.unlocked_at.toISOString()
+        : row.unlocked_at
+          ? String(row.unlocked_at)
+          : null,
   };
 }
 
@@ -301,5 +309,195 @@ export async function listRegistrations(): Promise<RegistrationRecord[]> {
     `SELECT * FROM reg_form.student_registrations ORDER BY submitted_at DESC LIMIT 500`
   );
 
-  return rows.map((row) => mapRowToRecord(row as Record<string, unknown>));
+  return Promise.all(
+    rows.map(async (row) => {
+      const r = row as Record<string, unknown>;
+      const photoUrl = await resolveSignedPhotoUrl(String(r.photo_data_url || ""));
+      return mapRowToRecord(r, photoUrl);
+    })
+  );
+}
+
+export async function updateUnlockedRegistration(
+  referenceNo: string,
+  data: RegistrationFormData
+): Promise<RegistrationRecord | null> {
+  const pool = getPgPool();
+  const submittedAt = new Date().toISOString();
+  const storedPhotoPath = data.photoDataUrl.startsWith("data:image/")
+    ? await uploadPhotoIfNeeded(referenceNo, data.photoDataUrl)
+    : undefined;
+  const voterCardUpper = data.voterCard.trim().toUpperCase();
+
+  const query = `
+    UPDATE reg_form.student_registrations SET
+      submitted_at = $2,
+      photo_data_url = COALESCE($3, photo_data_url),
+      academic_year = $4,
+      batch = $5,
+      course_name = $6,
+      admission_type = $7,
+      current_year = $8,
+      semester = $9,
+      class_roll_number = $10,
+      board_roll_number = $11,
+      admission_date = $12,
+      counselling_round = $13,
+      fee_category = $14,
+      student_name = $15,
+      dob = $16,
+      father_name = $17,
+      mother_name = $18,
+      gender = $19,
+      category = $20,
+      student_mobile = $21,
+      email = $22,
+      annual_income = $23,
+      occupation = $24,
+      father_mobile = $25,
+      mother_mobile = $26,
+      region = $27,
+      address_line_1 = $28,
+      village_town = $29,
+      tehsil = $30,
+      district = $31,
+      state = $32,
+      pin_code = $33,
+      school_type = $34,
+      board = $35,
+      other_board_name = $36,
+      school_name = $37,
+      school_address = $38,
+      school_district = $39,
+      school_state = $40,
+      school_pin_code = $41,
+      obtained_marks = $42,
+      total_marks = $43,
+      percentage = $44,
+      passing_year = $45,
+      other_qualification = $46,
+      other_qualification_detail = $47,
+      extra_qualifications = $48,
+      tuition_fees = $49,
+      aadhaar = $50,
+      apaar_id = $51,
+      voter_card = $52,
+      can_edit = FALSE
+    WHERE reference_no = $1 AND can_edit = TRUE AND is_disabled = FALSE
+    RETURNING *
+  `;
+
+  const values = [
+    referenceNo,
+    submittedAt,
+    storedPhotoPath || null,
+    data.academicYear.trim(),
+    data.batch.trim(),
+    data.courseName.trim(),
+    data.admissionType,
+    data.currentYear.trim(),
+    data.courseName === "D-Pharmacy" ? "N/A" : data.semester.trim(),
+    data.classRollNumber.trim(),
+    data.boardRollNumber.trim(),
+    data.admissionDate,
+    data.counsellingRound,
+    data.feeCategory,
+    data.studentName.trim(),
+    data.dob,
+    data.fatherName.trim(),
+    data.motherName.trim(),
+    data.gender,
+    data.category,
+    data.studentMobile.trim(),
+    data.email.trim(),
+    Number(data.annualIncome),
+    data.occupation.trim(),
+    data.fatherMobile.trim(),
+    data.motherMobile.trim() || null,
+    data.region,
+    data.addressLine1.trim(),
+    data.villageTown.trim(),
+    data.tehsil.trim(),
+    data.district.trim(),
+    data.state.trim(),
+    data.pinCode.trim(),
+    data.schoolType,
+    data.board,
+    data.otherBoardName.trim() || null,
+    data.schoolName.trim(),
+    data.schoolAddress.trim(),
+    data.schoolDistrict.trim(),
+    data.schoolState.trim(),
+    data.schoolPinCode.trim(),
+    Number(data.obtainedMarks),
+    Number(data.totalMarks),
+    Number(data.percentage),
+    Number(data.passingYear),
+    data.otherQualification || "None",
+    data.otherQualificationDetail.trim() || null,
+    JSON.stringify(data.extraQualifications || []),
+    data.tuitionFees,
+    data.aadhaar.trim(),
+    data.apaarId.trim() || null,
+    voterCardUpper || null,
+  ];
+
+  const { rows } = await pool.query(query, values);
+  if (rows.length === 0) return null;
+  const r = rows[0] as Record<string, unknown>;
+  const photoUrl = await resolveSignedPhotoUrl(String(r.photo_data_url || ""));
+  return mapRowToRecord(r, photoUrl);
+}
+
+export async function setStudentEditLock(
+  referenceNo: string,
+  canEdit: boolean
+): Promise<boolean> {
+  const pool = getPgPool();
+  const { rowCount } = await pool.query(
+    `UPDATE reg_form.student_registrations
+     SET can_edit = $2,
+         unlocked_at = CASE WHEN $2 THEN NOW() ELSE unlocked_at END
+     WHERE reference_no = $1`,
+    [referenceNo, canEdit]
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+export async function setStudentDisabled(
+  referenceNo: string,
+  isDisabled: boolean
+): Promise<boolean> {
+  const pool = getPgPool();
+  const { rowCount } = await pool.query(
+    `UPDATE reg_form.student_registrations
+     SET is_disabled = $2,
+         can_edit = CASE WHEN $2 THEN FALSE ELSE can_edit END
+     WHERE reference_no = $1`,
+    [referenceNo, isDisabled]
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+export async function deleteStudentPermanently(referenceNo: string): Promise<boolean> {
+  const pool = getPgPool();
+  const { rows } = await pool.query(
+    `DELETE FROM reg_form.student_registrations
+     WHERE reference_no = $1
+     RETURNING photo_data_url`,
+    [referenceNo]
+  );
+  if (rows.length === 0) return false;
+
+  const storedPath = String((rows[0] as Record<string, unknown>).photo_data_url || "");
+  if (storedPath && !storedPath.startsWith("data:") && storedPath.includes("/")) {
+    const slashIdx = storedPath.indexOf("/");
+    const bucket = storedPath.slice(0, slashIdx);
+    const filePath = storedPath.slice(slashIdx + 1);
+    const supabase = getSupabaseStorageAdmin();
+    if (supabase) {
+      await supabase.storage.from(bucket).remove([filePath]).catch(() => {});
+    }
+  }
+  return true;
 }

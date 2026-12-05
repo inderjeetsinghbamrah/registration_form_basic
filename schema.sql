@@ -71,7 +71,12 @@ CREATE TABLE IF NOT EXISTS reg_form.student_registrations (
   -- 40-42: Other Details & IDs
   aadhaar VARCHAR(18) NOT NULL,
   apaar_id VARCHAR(18),
-  voter_card VARCHAR(24)
+  voter_card VARCHAR(24),
+
+  -- Admin controls
+  is_disabled BOOLEAN NOT NULL DEFAULT FALSE,
+  can_edit BOOLEAN NOT NULL DEFAULT FALSE,
+  unlocked_at TIMESTAMPTZ
 );
 
 -- Defense-in-depth: enable RLS and revoke all privileges from anon/authenticated
