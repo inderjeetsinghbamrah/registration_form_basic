@@ -37,6 +37,10 @@ function buildSections(data: RegistrationFormData): SummarySection[] {
       ? `Other (${data.otherBoardName.trim() || "Not specified"})`
       : data.board;
 
+  const isLateralMissingExtra =
+    data.admissionType === "Lateral Entry" &&
+    (!data.extraQualifications || data.extraQualifications.length === 0);
+
   const extraQualSummary =
     data.extraQualifications && data.extraQualifications.length > 0
       ? data.extraQualifications
@@ -55,9 +59,11 @@ function buildSections(data: RegistrationFormData): SummarySection[] {
             return parts.join(" ");
           })
           .join(" | ")
-      : data.otherQualification === "Other"
-        ? `Other (${data.otherQualificationDetail.trim() || "Not specified"})`
-        : data.otherQualification || "None";
+      : isLateralMissingExtra
+        ? ""
+        : data.otherQualification === "Other"
+          ? `Other (${data.otherQualificationDetail.trim() || "Not specified"})`
+          : data.otherQualification || "None";
 
   const incomeVal = data.annualIncome
     ? `₹${Number(data.annualIncome).toLocaleString("en-IN")}`
@@ -164,7 +170,11 @@ function buildSections(data: RegistrationFormData): SummarySection[] {
           required: true,
         },
         { label: "37. Year of Passing", value: data.passingYear, required: true },
-        { label: "38. Additional Qualifications", value: extraQualSummary },
+        {
+          label: "38. Additional Qualifications",
+          value: extraQualSummary,
+          required: isLateralMissingExtra,
+        },
         { label: "39. Tuition Fees", value: tuitionVal, required: true },
       ],
     },

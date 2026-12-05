@@ -586,6 +586,13 @@ export function validateRegistration(data: RegistrationFormData): {
   for (let i = 0; i < 5; i += 1) {
     Object.assign(fieldErrors, validateTab(i, data));
   }
+  if (
+    data.admissionType === "Lateral Entry" &&
+    (!data.extraQualifications || data.extraQualifications.length === 0)
+  ) {
+    fieldErrors.otherQualification =
+      "For Lateral Entry, at least one qualification other than 10th (e.g. 12th, ITI, Diploma) is required.";
+  }
   const extraQualErrors = validateAllExtraQualifications(data);
   return { fieldErrors, extraQualErrors };
 }

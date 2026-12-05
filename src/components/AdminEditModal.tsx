@@ -164,6 +164,7 @@ export function AdminEditModal({
       otherQualification: "12th",
       extraQualifications: [...prev.extraQualifications, newItem],
     }));
+    setErrors((prevErr) => ({ ...prevErr, otherQualification: "" }));
   };
 
   const updateExtraQualification = (
@@ -1007,7 +1008,14 @@ export function AdminEditModal({
             </div>
 
             <div className="extra-qual-header">
-              <strong>38. Additional Qualifications</strong>
+              <strong>
+                38. Additional Qualifications{" "}
+                {data.admissionType === "Lateral Entry" ? (
+                  <span className="req">*</span>
+                ) : (
+                  "(Optional)"
+                )}
+              </strong>
               <button
                 type="button"
                 className="btn-outline btn-sm"
@@ -1016,6 +1024,11 @@ export function AdminEditModal({
                 + Add Qualification
               </button>
             </div>
+            {errors.otherQualification && (
+              <div className="error-msg" style={{ marginBottom: "10px" }}>
+                {errors.otherQualification}
+              </div>
+            )}
 
             {data.extraQualifications.map((q, idx) => (
               <div key={q.id} className="extra-qual-card" style={{ marginBottom: "10px" }}>

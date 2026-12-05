@@ -247,6 +247,7 @@ export function RegistrationForm() {
       otherQualification: "12th",
       extraQualifications: [...prev.extraQualifications, newItem],
     }));
+    setErrors((prevErr) => ({ ...prevErr, otherQualification: "" }));
   };
 
   const updateExtraQualification = (
@@ -439,6 +440,13 @@ export function RegistrationForm() {
       const eqErrs = validateAllExtraQualifications(data);
       setExtraQualErrors(eqErrs);
       hasExtraErr = Object.keys(eqErrs).length > 0;
+      if (
+        data.admissionType === "Lateral Entry" &&
+        data.extraQualifications.length === 0
+      ) {
+        tabErrors.otherQualification =
+          "For Lateral Entry, at least one qualification other than 10th (e.g. 12th, ITI, Diploma) is required.";
+      }
     }
     if (Object.keys(tabErrors).length > 0 || hasExtraErr) {
       setErrors((prev) => ({ ...prev, ...tabErrors }));
@@ -1878,11 +1886,17 @@ export function RegistrationForm() {
                 <div className="extra-qual-header">
                   <div>
                     <div className="sub-section-title" style={{ margin: 0 }}>
-                      <span className="q-num">38.</span> Additional Qualifications
-                      (Optional)
+                      <span className="q-num">38.</span> Additional Qualifications{" "}
+                      {data.admissionType === "Lateral Entry" ? (
+                        <span className="req">*</span>
+                      ) : (
+                        "(Optional)"
+                      )}
                     </div>
                     <p className="field-hint" style={{ margin: "2px 0 0" }}>
-                      Add 12th, ITI, Diploma, or any other qualification you have completed
+                      {data.admissionType === "Lateral Entry"
+                        ? "Required for Lateral Entry — Add 12th, ITI, Diploma, or other qualification"
+                        : "Add 12th, ITI, Diploma, or any other qualification you have completed"}
                     </p>
                   </div>
                   <button
@@ -1893,6 +1907,12 @@ export function RegistrationForm() {
                     + Add Qualification
                   </button>
                 </div>
+
+                {errors.otherQualification && (
+                  <div className="error-msg" style={{ marginBottom: "10px" }}>
+                    {errors.otherQualification}
+                  </div>
+                )}
 
                 {data.extraQualifications.length === 0 ? (
                   <div className="empty-qual-box">
