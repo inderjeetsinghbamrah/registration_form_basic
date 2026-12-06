@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
-import { findRegistrationByBoardRoll } from "@/lib/db";
+import {
+  findRegistrationByBoardRoll,
+  getLatestCorrectionRequest,
+} from "@/lib/db";
 
 const RATE_WINDOW_MS = 15 * 60 * 1000;
 const RATE_MAX_LOOKUPS = 20;
@@ -62,7 +65,8 @@ export async function POST(request: Request) {
       );
     }
 
-    return NextResponse.json({ record }, { status: 200 });
+    const correctionRequest = await getLatestCorrectionRequest(record.referenceNo);
+    return NextResponse.json({ record, correctionRequest }, { status: 200 });
   } catch (error) {
     console.error("Lookup failed:", error);
     return NextResponse.json(

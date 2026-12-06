@@ -5,6 +5,7 @@ import { isStudentInAssignedClasses } from "@/lib/adminAuth";
 import type {
   AssignedClass,
   ClassInchargeUser,
+  CorrectionRequest,
   RegistrationFormData,
   RegistrationRecord,
 } from "@/types/registration";
@@ -962,6 +963,144 @@ export async function completeSuperadminPasswordReset(
     [email.trim(), newPasswordHash]
   );
   return (rowCount ?? 0) > 0;
+}
+
+// --- Student Correction Requests ---
+function mapCorrectionRow(r: Record<string, unknown>): CorrectionRequest {
+  return {
+    id: Number(r.id),
+    referenceNo: String(r.reference_no || ""),
+    boardRollNumber: String(r.board_roll_number || ""),
+    studentName: String(r.student_name || ""),
+    reason: String(r.reason || ""),
+    status: String(r.status || "pending") as CorrectionRequest["status"],
+    adminRemark: String(r.admin_remark || ""),
+    resolvedBy: String(r.resolved_by || ""),
+    resolvedAt:
+      r.resolved_at instanceof Date
+        ? r.resolved_at.toISOString()
+        : r.resolved_at
+          ? String(r.resolved_at)
+          : null,
+    readByUsers: Array.isArray(r.read_by_users)
+      ? (r.read_by_users as string[])
+      : [],
+    createdAt:
+      r.created_at instanceof Date
+        ? r.created_at.toISOString()
+        : String(r.created_at || ""),
+  };
+}
+
+export async function getLatestCorrectionRequest(
+  referenceNo: string
+): Promise<CorrectionRequest | null> {
+  const pool = getPgPool();
+  const { rows } = await pool.query(
+    `SELECT * FROM reg_form.correction_requests
+     WHERE reference_no = $1
+     ORDER BY created_at DESC
+     LIMIT 1`,
+    [referenceNo]
+  );
+  if (rows.length === 0) return null;
+  return mapCorrectionRow(rows[0] as Record<string, unknown>);
+}
+
+export async function createCorrectionRequest(input: {
+  referenceNo: string;
+  boardRollNumber: string;
+  studentName: string;
+  reason: string;
+}): Promise<CorrectionRequest> {
+  const pool = getPgPool();
+  // Prevent duplicate pending request for same student
+  const existing = await pool.query(
+    `SELECT * FROM reg_form.correction_requests
+     WHERE reference_no = $1 AND status = 'pending'
+     LIMIT 1`,
+    [input.referenceNo]
+  );
+  if (existing.rows.length > 0) {
+    throw new Error("You already have a pending correction request.");
+  }
+
+  const { rows } = await pool.query(
+    `INSERT INTO reg_form.correction_requests (reference_no, board_roll_number, student_name, reason)
+     VALUES ($1, $2, $3, $4)
+     RETURNING *`,
+    [
+      input.referenceNo,
+      input.boardRollNumber.trim(),
+      input.studentName.trim(),
+      input.reason.trim(),
+    ]
+  );
+  return mapCorrectionRow(rows[0] as Record<string, unknown>);
+}
+
+export async function listPendingCorrectionRequests(): Promise<CorrectionRequest[]> {
+  const pool = getPgPool();
+  const { rows } = await pool.query(
+    `SELECT * FROM reg_form.correction_requests
+     WHERE status = 'pending'
+     ORDER BY created_at DESC`
+  );
+  return rows.map((r) => mapCorrectionRow(r as Record<string, unknown>));
+}
+
+export async function markCorrectionRequestsRead(
+  requestIds: number[],
+  username: string
+): Promise<void> {
+  if (requestIds.length === 0) return;
+  const pool = getPgPool();
+  const { rows } = await pool.query(
+    `SELECT id, read_by_users FROM reg_form.correction_requests WHERE id = ANY($1::bigint[])`,
+    [requestIds]
+  );
+  for (const r of rows) {
+    const current = Array.isArray(r.read_by_users) ? (r.read_by_users as string[]) : [];
+    if (!current.includes(username)) {
+      const next = [...current, username];
+      await pool.query(
+        `UPDATE reg_form.correction_requests SET read_by_users = $2 WHERE id = $1`,
+        [r.id, JSON.stringify(next)]
+      );
+    }
+  }
+}
+
+export async function resolveCorrectionRequest(input: {
+  requestId: number;
+  action: "approve" | "reject";
+  adminRemark: string;
+  resolvedBy: string;
+}): Promise<CorrectionRequest | null> {
+  const pool = getPgPool();
+  const nextStatus = input.action === "approve" ? "approved" : "rejected";
+  const { rows } = await pool.query(
+    `UPDATE reg_form.correction_requests
+     SET status = $2,
+         admin_remark = $3,
+         resolved_by = $4,
+         resolved_at = NOW()
+     WHERE id = $1 AND status = 'pending'
+     RETURNING *`,
+    [
+      input.requestId,
+      nextStatus,
+      input.adminRemark.trim() || null,
+      input.resolvedBy,
+    ]
+  );
+  if (rows.length === 0) return null;
+  const updated = mapCorrectionRow(rows[0] as Record<string, unknown>);
+
+  if (input.action === "approve") {
+    await setStudentEditLock(updated.referenceNo, true);
+  }
+  return updated;
 }
 
 export async function deleteClassIncharge(id: number): Promise<boolean> {

@@ -5,6 +5,7 @@ import {
   deleteStudentPermanently,
   findClassInchargeForLogin,
   findRegistrationByReference,
+  listPendingCorrectionRequests,
   listRegistrations,
   setStudentDisabled,
   setStudentEditLock,
@@ -39,9 +40,14 @@ export async function GET() {
   }
 
   try {
-    const all = await listRegistrations();
+    const [all, allPending] = await Promise.all([
+      listRegistrations(),
+      listPendingCorrectionRequests(),
+    ]);
     const students = all.filter((s) => canAccessStudent(session, s));
-    return NextResponse.json({ students });
+    const allowedRefs = new Set(students.map((s) => s.referenceNo));
+    const pendingRequests = allPending.filter((r) => allowedRefs.has(r.referenceNo));
+    return NextResponse.json({ students, pendingRequests });
   } catch (error) {
     console.error("Admin list students error:", error);
     return NextResponse.json(

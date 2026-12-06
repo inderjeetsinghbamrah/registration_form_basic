@@ -114,4 +114,23 @@ CREATE TABLE IF NOT EXISTS reg_form.superadmins (
 ALTER TABLE reg_form.superadmins ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE reg_form.superadmins FROM PUBLIC, anon, authenticated;
 
+-- Student correction requests when form is locked (no student login required; keyed by reference_no / board_roll_number)
+CREATE TABLE IF NOT EXISTS reg_form.correction_requests (
+  id BIGSERIAL PRIMARY KEY,
+  reference_no VARCHAR(32) NOT NULL,
+  board_roll_number VARCHAR(64) NOT NULL,
+  student_name VARCHAR(150) NOT NULL,
+  reason TEXT NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'pending',
+  admin_remark TEXT,
+  resolved_by VARCHAR(120),
+  resolved_at TIMESTAMPTZ,
+  read_by_users JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE reg_form.correction_requests ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE reg_form.correction_requests FROM PUBLIC, anon, authenticated;
+
+
 

@@ -26,6 +26,7 @@ import {
   validateTab,
 } from "@/lib/validation";
 import type {
+  CorrectionRequest,
   ExtraQualification,
   RegistrationField,
   RegistrationFormData,
@@ -51,18 +52,26 @@ export function RegistrationForm() {
   const [rawPhotoForCrop, setRawPhotoForCrop] = useState<string | null>(null);
   const [currentCalYear, setCurrentCalYear] = useState<number | null>(null);
 
-  // Reprint by Board Roll Number modal state
+  // Reprint / Status lookup by Board Roll Number modal state
   const [reprintOpen, setReprintOpen] = useState(false);
   const [lookupRoll, setLookupRoll] = useState("");
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupError, setLookupError] = useState("");
   const [lookupRecord, setLookupRecord] = useState<RegistrationRecord | null>(null);
+  const [lookupCorrectionReq, setLookupCorrectionReq] =
+    useState<CorrectionRequest | null>(null);
 
   // Duplicate / unlocked edit check on Board Roll Number (Field 5)
   const [checkingRoll, setCheckingRoll] = useState(false);
   const [existingRecord, setExistingRecord] = useState<RegistrationRecord | null>(null);
+  const [existingCorrectionReq, setExistingCorrectionReq] =
+    useState<CorrectionRequest | null>(null);
   const [rollDisabledMsg, setRollDisabledMsg] = useState("");
   const [editingUnlockedRef, setEditingUnlockedRef] = useState<string | null>(null);
+
+  // Correction request form state (no login required)
+  const [correctionReason, setCorrectionReason] = useState("");
+  const [sendingCorrection, setSendingCorrection] = useState(false);
   const { showToast } = useToast();
 
   const tabBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -392,9 +401,13 @@ export function RegistrationForm() {
         return null;
       }
       if (res.ok) {
-        const json = (await res.json()) as { record?: RegistrationRecord };
+        const json = (await res.json()) as {
+          record?: RegistrationRecord;
+          correctionRequest?: CorrectionRequest | null;
+        };
         if (json.record) {
           setExistingRecord(json.record);
+          setExistingCorrectionReq(json.correctionRequest || null);
           if (json.record.canEdit) {
             showToast(
               "info",
@@ -404,7 +417,7 @@ export function RegistrationForm() {
           } else {
             showToast(
               "warning",
-              `Already registered (${json.record.referenceNo}). You can print your PDF or contact Class Incharge.`,
+              `Already registered (${json.record.referenceNo}). You can print PDF or request correction.`,
               "Already Registered"
             );
           }
@@ -412,6 +425,7 @@ export function RegistrationForm() {
         }
       }
       setExistingRecord(null);
+      setExistingCorrectionReq(null);
       return null;
     } catch {
       return null;
@@ -575,6 +589,7 @@ export function RegistrationForm() {
       });
       const json = (await res.json()) as {
         record?: RegistrationRecord;
+        correctionRequest?: CorrectionRequest | null;
         error?: string;
       };
       if (!res.ok || !json.record) {
@@ -584,6 +599,7 @@ export function RegistrationForm() {
         return;
       }
       setLookupRecord(json.record);
+      setLookupCorrectionReq(json.correctionRequest || null);
       showToast(
         "success",
         `Found registration for ${json.record.studentName}.`,
@@ -595,6 +611,45 @@ export function RegistrationForm() {
       showToast("error", msg, "Network Error");
     } finally {
       setLookupLoading(false);
+    }
+  };
+
+  const handleSendCorrectionRequest = async (boardRollNumber: string) => {
+    const trimmedReason = correctionReason.trim();
+    if (trimmedReason.length < 5) {
+      showToast(
+        "warning",
+        "Please describe what needs to be corrected (at least 5 characters)."
+      );
+      return;
+    }
+    setSendingCorrection(true);
+    try {
+      const res = await fetch("/api/registrations/correction-request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ boardRollNumber, reason: trimmedReason }),
+      });
+      const json = (await res.json()) as {
+        correctionRequest?: CorrectionRequest;
+        error?: string;
+      };
+      if (!res.ok || !json.correctionRequest) {
+        showToast("error", json.error || "Failed to send correction request.");
+        return;
+      }
+      setCorrectionReason("");
+      if (reprintOpen) setLookupCorrectionReq(json.correctionRequest);
+      else setExistingCorrectionReq(json.correctionRequest);
+      showToast(
+        "success",
+        "Correction request sent to Admin and your Class Incharge!",
+        "Request Sent"
+      );
+    } catch {
+      showToast("error", "Network error while sending request.");
+    } finally {
+      setSendingCorrection(false);
     }
   };
 
@@ -663,10 +718,11 @@ export function RegistrationForm() {
                   className="header-reprint-btn"
                   onClick={() => {
                     setLookupError("");
+                    setCorrectionReason("");
                     setReprintOpen(true);
                   }}
                 >
-                  Print Submitted Form
+                  Print / Request Edit
                 </button>
                 <Link href="/admin" className="header-reprint-btn">
                   Superadmin
@@ -1098,6 +1154,46 @@ export function RegistrationForm() {
                         Print / Save Official PDF
                       </button>
                     </div>
+
+                    {existingCorrectionReq && (
+                      <div className={`correction-status-box status-${existingCorrectionReq.status}`}>
+                        <strong>
+                          Correction Request Status:{" "}
+                          {existingCorrectionReq.status.toUpperCase()}
+                        </strong>
+                        <div>Requested: {existingCorrectionReq.reason}</div>
+                        {existingCorrectionReq.adminRemark && (
+                          <div>
+                            Message from {existingCorrectionReq.resolvedBy || "Admin"}:{" "}
+                            <strong>{existingCorrectionReq.adminRemark}</strong>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {!existingRecord.canEdit &&
+                      existingCorrectionReq?.status !== "pending" && (
+                        <div className="correction-request-form">
+                          <textarea
+                            rows={2}
+                            placeholder="Need changes? Write what you want to correct and send a request to Admin / Class Incharge..."
+                            value={correctionReason}
+                            onChange={(e) => setCorrectionReason(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="btn-outline btn-sm"
+                            disabled={sendingCorrection}
+                            onClick={() =>
+                              handleSendCorrectionRequest(existingRecord.boardRollNumber)
+                            }
+                          >
+                            {sendingCorrection
+                              ? "Sending..."
+                              : "Send Correction Request"}
+                          </button>
+                        </div>
+                      )}
                   </div>
                 )}
 
@@ -2540,6 +2636,49 @@ export function RegistrationForm() {
                       Print / Save Official PDF
                     </button>
                   </div>
+
+                  {lookupCorrectionReq && (
+                    <div
+                      className={`correction-status-box status-${lookupCorrectionReq.status}`}
+                      style={{ marginTop: "12px" }}
+                    >
+                      <strong>
+                        Correction Request Status:{" "}
+                        {lookupCorrectionReq.status.toUpperCase()}
+                      </strong>
+                      <div>Requested: {lookupCorrectionReq.reason}</div>
+                      {lookupCorrectionReq.adminRemark && (
+                        <div>
+                          Message from {lookupCorrectionReq.resolvedBy || "Admin"}:{" "}
+                          <strong>{lookupCorrectionReq.adminRemark}</strong>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {!lookupRecord.canEdit &&
+                    lookupCorrectionReq?.status !== "pending" && (
+                      <div className="correction-request-form" style={{ marginTop: "12px" }}>
+                        <textarea
+                          rows={2}
+                          placeholder="Need to change any detail? Explain the correction needed and send a request to Admin / Class Incharge..."
+                          value={correctionReason}
+                          onChange={(e) => setCorrectionReason(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="btn-outline btn-sm"
+                          disabled={sendingCorrection}
+                          onClick={() =>
+                            handleSendCorrectionRequest(lookupRecord.boardRollNumber)
+                          }
+                        >
+                          {sendingCorrection
+                            ? "Sending..."
+                            : "Send Correction Request"}
+                        </button>
+                      </div>
+                    )}
                 </div>
               )}
             </div>

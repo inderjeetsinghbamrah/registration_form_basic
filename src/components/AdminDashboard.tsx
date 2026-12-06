@@ -9,6 +9,7 @@ import { COURSE_OPTIONS } from "@/lib/validation";
 import type {
   AssignedClass,
   ClassInchargeUser,
+  CorrectionRequest,
   RegistrationRecord,
 } from "@/types/registration";
 
@@ -63,6 +64,11 @@ export function AdminDashboard() {
 
   // Students state
   const [students, setStudents] = useState<RegistrationRecord[]>([]);
+  const [pendingRequests, setPendingRequests] = useState<CorrectionRequest[]>([]);
+  const [reviewRequest, setReviewRequest] = useState<CorrectionRequest | null>(null);
+  const [reviewRemark, setReviewRemark] = useState("");
+  const [resolvingReq, setResolvingReq] = useState(false);
+  const [markingRead, setMarkingRead] = useState(false);
   const [loadingList, setLoadingList] = useState(false);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -115,8 +121,12 @@ export function AdminDashboard() {
         setSession(null);
         return;
       }
-      const json = (await res.json()) as { students?: RegistrationRecord[] };
+      const json = (await res.json()) as {
+        students?: RegistrationRecord[];
+        pendingRequests?: CorrectionRequest[];
+      };
       setStudents(json.students || []);
+      setPendingRequests(json.pendingRequests || []);
     } catch {
       setBannerMsg("Failed to load student list.");
     } finally {
@@ -134,6 +144,85 @@ export function AdminDashboard() {
       // Ignore
     }
   }, []);
+
+  const unreadNotifications = useMemo(() => {
+    if (!session) return [];
+    return pendingRequests.filter(
+      (r) => !r.readByUsers.includes(session.username)
+    );
+  }, [pendingRequests, session]);
+
+  const pendingByRef = useMemo(() => {
+    const map = new Map<string, CorrectionRequest>();
+    for (const r of pendingRequests) {
+      if (!map.has(r.referenceNo)) {
+        map.set(r.referenceNo, r);
+      }
+    }
+    return map;
+  }, [pendingRequests]);
+
+  const handleMarkNotificationsRead = async () => {
+    if (unreadNotifications.length === 0) return;
+    setMarkingRead(true);
+    try {
+      const res = await fetch("/api/admin/correction-requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          requestIds: unreadNotifications.map((r) => r.id),
+        }),
+      });
+      if (res.ok && session) {
+        setPendingRequests((prev) =>
+          prev.map((r) =>
+            r.readByUsers.includes(session.username)
+              ? r
+              : { ...r, readByUsers: [...r.readByUsers, session.username] }
+          )
+        );
+        showToast("info", "Notifications marked as read.");
+      }
+    } catch {
+      showToast("error", "Failed to mark notifications read.");
+    } finally {
+      setMarkingRead(false);
+    }
+  };
+
+  const handleResolveRequest = async (action: "approve" | "reject") => {
+    if (!reviewRequest) return;
+    setResolvingReq(true);
+    try {
+      const res = await fetch("/api/admin/correction-requests", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          requestId: reviewRequest.id,
+          action,
+          adminRemark: reviewRemark.trim(),
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        showToast("error", json.error || "Could not process request.");
+        return;
+      }
+      showToast(
+        action === "approve" ? "success" : "info",
+        action === "approve"
+          ? `Request approved and form unlocked for ${reviewRequest.studentName}.`
+          : `Request rejected for ${reviewRequest.studentName}.`
+      );
+      setReviewRequest(null);
+      setReviewRemark("");
+      await fetchStudents();
+    } catch {
+      showToast("error", "Network error while processing request.");
+    } finally {
+      setResolvingReq(false);
+    }
+  };
 
   useEffect(() => {
     queueMicrotask(async () => {
@@ -1226,6 +1315,56 @@ export function AdminDashboard() {
 
         {activeTab === "students" ? (
           <>
+            {/* Unread Correction Request Notification Bar */}
+            {unreadNotifications.length > 0 && (
+              <div className="admin-notif-bar" role="region" aria-label="Correction Request Notifications">
+                <div className="admin-notif-head">
+                  <div>
+                    <strong>
+                      🔔 {unreadNotifications.length} New Correction Request
+                      {unreadNotifications.length > 1 ? "s" : ""}
+                    </strong>
+                    <p className="field-hint" style={{ margin: "2px 0 0" }}>
+                      Reading clears this notification bar; rows remain flashing{" "}
+                      <strong>Action Required</strong> until you Approve or Reject.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-outline"
+                    disabled={markingRead}
+                    onClick={handleMarkNotificationsRead}
+                  >
+                    {markingRead ? "Clearing..." : "Mark Notifications Read"}
+                  </button>
+                </div>
+                <div className="admin-notif-list">
+                  {unreadNotifications.map((req) => (
+                    <div key={req.id} className="admin-notif-item">
+                      <div>
+                        <strong>{req.studentName}</strong>{" "}
+                        <span className="field-hint" style={{ display: "inline" }}>
+                          (Board Roll: {req.boardRollNumber})
+                        </span>
+                        <div className="admin-notif-reason">&ldquo;{req.reason}&rdquo;</div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        style={{ padding: "6px 12px", fontSize: "0.82rem" }}
+                        onClick={() => {
+                          setReviewRequest(req);
+                          setReviewRemark("");
+                        }}
+                      >
+                        Review
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Stats Row (Filtered Counts) */}
             <div className="admin-stats-grid">
               <div className="admin-stat-card">
@@ -1356,10 +1495,13 @@ export function AdminDashboard() {
               <div className="admin-cards-grid">
                 {sortedStudents.map((s) => {
                   const busy = actionBusy === s.referenceNo;
+                  const pendingReq = pendingByRef.get(s.referenceNo);
                   return (
                     <article
                       key={s.referenceNo}
-                      className={`admin-student-card ${s.isDisabled ? "is-disabled" : ""}`}
+                      className={`admin-student-card ${s.isDisabled ? "is-disabled" : ""} ${
+                        pendingReq ? "needs-action-card" : ""
+                      }`}
                     >
                       <div className="admin-student-top">
                         <div className="admin-student-identity">
@@ -1384,13 +1526,26 @@ export function AdminDashboard() {
                           </div>
                         </div>
 
-                        <div>
+                        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "6px" }}>
                           {s.isDisabled ? (
                             <span className="status-pill pill-danger">Disabled</span>
                           ) : s.canEdit ? (
                             <span className="status-pill pill-info">Unlocked</span>
                           ) : (
                             <span className="status-pill pill-ok">Active</span>
+                          )}
+                          {pendingReq && (
+                            <button
+                              type="button"
+                              className="action-required-flash"
+                              title={`Correction Request: ${pendingReq.reason}`}
+                              onClick={() => {
+                                setReviewRequest(pendingReq);
+                                setReviewRemark("");
+                              }}
+                            >
+                              ⚡ Action Required
+                            </button>
                           )}
                         </div>
                       </div>
@@ -1555,10 +1710,13 @@ export function AdminDashboard() {
                   <tbody>
                     {sortedStudents.map((s) => {
                       const busy = actionBusy === s.referenceNo;
+                      const pendingReq = pendingByRef.get(s.referenceNo);
                       return (
                         <tr
                           key={s.referenceNo}
-                          className={s.isDisabled ? "row-disabled" : ""}
+                          className={`${s.isDisabled ? "row-disabled" : ""} ${
+                            pendingReq ? "needs-action-row" : ""
+                          }`}
                         >
                           <td>
                             <div className="admin-student-identity">
@@ -1601,13 +1759,28 @@ export function AdminDashboard() {
                             {s.tuitionFees === "nil" ? "NIL" : `₹${s.tuitionFees}`})
                           </td>
                           <td>
-                            {s.isDisabled ? (
-                              <span className="status-pill pill-danger">Disabled</span>
-                            ) : s.canEdit ? (
-                              <span className="status-pill pill-info">Unlocked</span>
-                            ) : (
-                              <span className="status-pill pill-ok">Active</span>
-                            )}
+                            <div style={{ display: "flex", flexDirection: "column", gap: "4px", alignItems: "flex-start" }}>
+                              {s.isDisabled ? (
+                                <span className="status-pill pill-danger">Disabled</span>
+                              ) : s.canEdit ? (
+                                <span className="status-pill pill-info">Unlocked</span>
+                              ) : (
+                                <span className="status-pill pill-ok">Active</span>
+                              )}
+                              {pendingReq && (
+                                <button
+                                  type="button"
+                                  className="action-required-flash"
+                                  title={`Correction Request: ${pendingReq.reason}`}
+                                  onClick={() => {
+                                    setReviewRequest(pendingReq);
+                                    setReviewRemark("");
+                                  }}
+                                >
+                                  ⚡ Action Required
+                                </button>
+                              )}
+                            </div>
                           </td>
                           <td>
                             <div className="table-action-btns">
@@ -2475,6 +2648,96 @@ export function AdminDashboard() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Review Student Correction Request Modal */}
+      {reviewRequest && (
+        <div
+          className="crop-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="review-req-title"
+          onClick={() => !resolvingReq && setReviewRequest(null)}
+        >
+          <div
+            className="crop-modal-card"
+            style={{ maxWidth: "520px" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="crop-modal-head">
+              <h3 id="review-req-title">Review Correction Request</h3>
+              <button
+                type="button"
+                className="crop-close-btn"
+                onClick={() => !resolvingReq && setReviewRequest(null)}
+                aria-label="Close"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="crop-modal-body" style={{ padding: "18px", display: "grid", gap: "12px" }}>
+              <div>
+                <div className="review-label">Student</div>
+                <strong>{reviewRequest.studentName}</strong>{" "}
+                <span className="field-hint" style={{ display: "inline" }}>
+                  (Board Roll: {reviewRequest.boardRollNumber} · Ref: {reviewRequest.referenceNo})
+                </span>
+              </div>
+
+              <div className="correction-status-box status-pending" style={{ margin: 0 }}>
+                <strong>Student&apos;s Requested Change:</strong>
+                <p style={{ margin: "4px 0 0" }}>{reviewRequest.reason}</p>
+              </div>
+
+              <div className="field-group">
+                <label htmlFor="review-remark">
+                  Message / Remark to Student (Optional — shown when student checks status)
+                </label>
+                <textarea
+                  id="review-remark"
+                  rows={3}
+                  maxLength={500}
+                  placeholder="e.g., Form unlocked for 24 hours — please update your DOB and re-submit. / Rejected: attached proof does not match."
+                  value={reviewRemark}
+                  onChange={(e) => setReviewRemark(e.target.value)}
+                />
+              </div>
+
+              <div
+                className="crop-modal-foot"
+                style={{ padding: "8px 0 0", background: "none", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}
+              >
+                <button
+                  type="button"
+                  className="btn-outline"
+                  disabled={resolvingReq}
+                  onClick={() => setReviewRequest(null)}
+                >
+                  Cancel
+                </button>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="btn-danger"
+                    disabled={resolvingReq}
+                    onClick={() => handleResolveRequest("reject")}
+                  >
+                    {resolvingReq ? "Processing..." : "Reject Request"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={resolvingReq}
+                    onClick={() => handleResolveRequest("approve")}
+                  >
+                    {resolvingReq ? "Processing..." : "Accept & Unlock Form"}
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       )}

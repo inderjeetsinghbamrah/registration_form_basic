@@ -101,3 +101,17 @@ export interface ClassInchargeUser {
   mustResetPassword: boolean;
   createdAt: string;
 }
+
+export interface CorrectionRequest {
+  id: number;
+  referenceNo: string;
+  boardRollNumber: string;
+  studentName: string;
+  reason: string;
+  status: "pending" | "approved" | "rejected";
+  adminRemark: string;
+  resolvedBy: string;
+  resolvedAt: string | null;
+  readByUsers: string[];
+  createdAt: string;
+}
