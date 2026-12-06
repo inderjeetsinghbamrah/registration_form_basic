@@ -637,12 +637,12 @@ export function AdminDashboard() {
   };
 
   const stats = useMemo(() => {
-    const total = students.length;
-    const disabled = students.filter((s) => s.isDisabled).length;
-    const unlocked = students.filter((s) => !s.isDisabled && s.canEdit).length;
+    const total = filteredStudents.length;
+    const disabled = filteredStudents.filter((s) => s.isDisabled).length;
+    const unlocked = filteredStudents.filter((s) => !s.isDisabled && s.canEdit).length;
     const active = total - disabled - unlocked;
-    return { total, active, unlocked, disabled };
-  }, [students]);
+    return { total, allTotal: students.length, active, unlocked, disabled };
+  }, [filteredStudents, students.length]);
 
   if (!authChecked) {
     return (
@@ -955,11 +955,20 @@ export function AdminDashboard() {
 
         {activeTab === "students" ? (
           <>
-            {/* Stats Row */}
+            {/* Stats Row (Filtered Counts) */}
             <div className="admin-stats-grid">
               <div className="admin-stat-card">
-                <span className="review-label">Total Students</span>
-                <strong>{stats.total}</strong>
+                <span className="review-label">
+                  {stats.total !== stats.allTotal ? "Matching Students" : "Total Students"}
+                </span>
+                <strong>
+                  {stats.total}
+                  {stats.total !== stats.allTotal && (
+                    <span className="field-hint" style={{ display: "inline", marginLeft: "6px" }}>
+                      / {stats.allTotal}
+                    </span>
+                  )}
+                </strong>
               </div>
               <div className="admin-stat-card">
                 <span className="review-label">Active (Locked)</span>
@@ -1019,21 +1028,27 @@ export function AdminDashboard() {
               </div>
 
               <div className="admin-toolbar-actions">
-                <div className="crop-mode-group" role="group" aria-label="Display mode">
-                  <button
-                    type="button"
-                    className={`crop-mode-btn ${viewMode === "cards" ? "active" : ""}`}
-                    onClick={() => setViewMode("cards")}
-                  >
-                    Cards View
-                  </button>
-                  <button
-                    type="button"
-                    className={`crop-mode-btn ${viewMode === "table" ? "active" : ""}`}
-                    onClick={() => setViewMode("table")}
-                  >
-                    Table View
-                  </button>
+                <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                  <div className="crop-mode-group" role="group" aria-label="Display mode">
+                    <button
+                      type="button"
+                      className={`crop-mode-btn ${viewMode === "cards" ? "active" : ""}`}
+                      onClick={() => setViewMode("cards")}
+                    >
+                      Cards View
+                    </button>
+                    <button
+                      type="button"
+                      className={`crop-mode-btn ${viewMode === "table" ? "active" : ""}`}
+                      onClick={() => setViewMode("table")}
+                    >
+                      Table View
+                    </button>
+                  </div>
+                  <span className="field-hint" style={{ margin: 0 }}>
+                    Showing <strong>{sortedStudents.length}</strong> of{" "}
+                    <strong>{students.length}</strong>
+                  </span>
                 </div>
 
                 <div className="admin-export-btns">
