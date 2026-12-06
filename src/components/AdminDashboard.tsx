@@ -90,6 +90,10 @@ export function AdminDashboard() {
   const [selectedMapRefs, setSelectedMapRefs] = useState<string[]>([]);
   const [mapSaving, setMapSaving] = useState(false);
 
+  // Modal for viewing & unmapping currently mapped special students
+  const [viewMappedInchargeId, setViewMappedInchargeId] = useState<number | null>(null);
+  const [viewMappedSearch, setViewMappedSearch] = useState("");
+
   const [inchargeSaving, setInchargeSaving] = useState(false);
   const [inchargeMsg, setInchargeMsg] = useState("");
   const { showToast } = useToast();
@@ -1895,47 +1899,35 @@ export function AdminDashboard() {
                         </button>
                       </div>
 
-                      {/* Special Individual Student Mapping */}
+                      {/* Special Individual Student Mapping (Compact Buttons -> Modal) */}
                       <div className="special-map-box">
                         <div className="special-map-head">
                           <span className="field-hint" style={{ margin: 0 }}>
-                            <strong>Special Mapped Students</strong> (
-                            {(u.assignedStudents || []).length})
+                            <strong>Special Mapped Students:</strong>{" "}
+                            <strong>{(u.assignedStudents || []).length}</strong>
                           </span>
-                          <button
-                            type="button"
-                            className="btn-outline btn-sm"
-                            onClick={() => openMapStudentModal(u)}
-                          >
-                            + Map Students
-                          </button>
-                        </div>
-                        {(u.assignedStudents || []).length > 0 && (
-                          <div className="assigned-pills" style={{ marginTop: "8px" }}>
-                            {(u.assignedStudents || []).map((refNo) => {
-                              const stu = students.find((x) => x.referenceNo === refNo);
-                              return (
-                                <span
-                                  key={refNo}
-                                  className="assigned-pill assigned-pill-special"
-                                >
-                                  {stu
-                                    ? `${stu.studentName} (${stu.boardRollNumber} · ${stu.courseName})`
-                                    : refNo}
-                                  <button
-                                    type="button"
-                                    title="Unmap student"
-                                    onClick={() =>
-                                      handleUnmapStudentFromIncharge(u, refNo)
-                                    }
-                                  >
-                                    ✕
-                                  </button>
-                                </span>
-                              );
-                            })}
+                          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                            {(u.assignedStudents || []).length > 0 && (
+                              <button
+                                type="button"
+                                className="btn-outline btn-sm"
+                                onClick={() => {
+                                  setViewMappedSearch("");
+                                  setViewMappedInchargeId(u.id);
+                                }}
+                              >
+                                View / Unmap ({(u.assignedStudents || []).length})
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn-outline btn-sm"
+                              onClick={() => openMapStudentModal(u)}
+                            >
+                              + Map Students
+                            </button>
                           </div>
-                        )}
+                        </div>
                       </div>
 
                       <div className="admin-student-actions">
@@ -2020,6 +2012,124 @@ export function AdminDashboard() {
           </div>
         </div>
       )}
+
+      {/* View & Unmap Mapped Students Modal */}
+      {viewMappedInchargeId !== null && (() => {
+        const activeUser = incharges.find((x) => x.id === viewMappedInchargeId);
+        if (!activeUser) return null;
+        const q = viewMappedSearch.trim().toLowerCase();
+        const mappedList = (activeUser.assignedStudents || [])
+          .map((refNo) => ({
+            refNo,
+            stu: students.find((s) => s.referenceNo === refNo) || null,
+          }))
+          .filter(({ refNo, stu }) => {
+            if (!q) return true;
+            if (!stu) return refNo.toLowerCase().includes(q);
+            return (
+              stu.studentName.toLowerCase().includes(q) ||
+              stu.boardRollNumber.toLowerCase().includes(q) ||
+              stu.classRollNumber.toLowerCase().includes(q) ||
+              stu.courseName.toLowerCase().includes(q)
+            );
+          });
+
+        return (
+          <div
+            className="crop-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label="View and unmap mapped students"
+          >
+            <div className="crop-modal" style={{ maxWidth: "640px" }}>
+              <div className="crop-modal-head">
+                <div>
+                  <h3 style={{ margin: 0 }}>
+                    Mapped Students · {activeUser.fullName}
+                  </h3>
+                  <span className="field-hint" style={{ margin: 0 }}>
+                    {(activeUser.assignedStudents || []).length} special student(s) mapped
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn-text btn-sm"
+                  onClick={() => setViewMappedInchargeId(null)}
+                >
+                  ✕ Close
+                </button>
+              </div>
+
+              <div className="map-modal-body">
+                <input
+                  type="text"
+                  placeholder="Filter mapped students by Name, Roll No., Course..."
+                  value={viewMappedSearch}
+                  onChange={(e) => setViewMappedSearch(e.target.value)}
+                  style={{ marginBottom: "12px", minHeight: "40px", fontSize: "0.9rem" }}
+                />
+
+                {mappedList.length === 0 ? (
+                  <div className="empty-qual-box">No mapped students found.</div>
+                ) : (
+                  <div className="map-candidates-list">
+                    {mappedList.map(({ refNo, stu }) => (
+                      <div key={refNo} className="map-candidate-row">
+                        {stu?.photoDataUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={stu.photoDataUrl}
+                            alt={stu.studentName}
+                            className="admin-table-avatar"
+                          />
+                        ) : (
+                          <div className="admin-table-avatar admin-avatar-fallback">
+                            {(stu?.studentName || refNo).slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <strong>{stu?.studentName || refNo}</strong>
+                          <div className="field-hint" style={{ margin: 0 }}>
+                            {stu?.classRollNumber || "—"} · Board:{" "}
+                            <strong>{stu?.boardRollNumber || "—"}</strong>
+                          </div>
+                          {stu && (
+                            <div className="field-hint" style={{ margin: 0 }}>
+                              {stu.courseName} · {stu.currentYear}
+                              {stu.semester && stu.semester !== "N/A"
+                                ? ` · Sem ${stu.semester}`
+                                : ""}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-danger-outline btn-sm"
+                          onClick={() =>
+                            handleUnmapStudentFromIncharge(activeUser, refNo)
+                          }
+                        >
+                          Unmap
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="crop-modal-foot">
+                <button
+                  type="button"
+                  className="btn-outline"
+                  onClick={() => setViewMappedInchargeId(null)}
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Multi-Select Filterable Map Students Modal */}
       {mapModalIncharge && (
