@@ -509,6 +509,26 @@ export function AdminDashboard() {
     setTimeout(() => window.print(), 80);
   };
 
+  const availableCourseOptions = useMemo(() => {
+    if (!session || session.role === "superadmin") {
+      return [...COURSE_OPTIONS];
+    }
+    const mapped = new Set<string>();
+    for (const ac of session.assignedClasses || []) {
+      if (ac.courseName) mapped.add(ac.courseName);
+    }
+    for (const s of students) {
+      if (s.courseName) mapped.add(s.courseName);
+    }
+    const ordered = COURSE_OPTIONS.filter((c) => mapped.has(c));
+    for (const c of mapped) {
+      if (!ordered.includes(c as (typeof COURSE_OPTIONS)[number])) {
+        ordered.push(c as (typeof COURSE_OPTIONS)[number]);
+      }
+    }
+    return ordered;
+  }, [session, students]);
+
   const filteredStudents = useMemo(() => {
     const q = search.trim().toLowerCase();
     return students.filter((s) => {
@@ -1408,7 +1428,7 @@ export function AdminDashboard() {
                   onChange={(e) => setCourseFilter(e.target.value)}
                 >
                   <option value="ALL">All Courses</option>
-                  {COURSE_OPTIONS.map((c) => (
+                  {availableCourseOptions.map((c) => (
                     <option key={c} value={c}>
                       {c}
                     </option>
