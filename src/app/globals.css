@@ -1776,6 +1776,58 @@ body:has(.admin-page-wrapper) {
   .assign-class-row {
     grid-template-columns: 2fr 1fr auto;
   }
+  .assign-class-row.assign-class-row-4 {
+    grid-template-columns: 2fr 1fr 1fr auto;
+  }
+}
+
+.incharge-inline-map {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+
+@media (min-width: 640px) {
+  .incharge-inline-map {
+    grid-template-columns: 1.8fr 1fr 1fr auto;
+  }
+}
+
+.incharge-inline-map select {
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 0.84rem;
+}
+
+.special-map-box {
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
+  border: 1px dashed var(--border);
+}
+
+.incharge-map-student-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+@media (min-width: 520px) {
+  .incharge-map-student-row {
+    flex-direction: row;
+  }
+  .incharge-map-student-row select {
+    flex: 1;
+    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 0.84rem;
+  }
+}
+
+.assigned-pill-special {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #92400e;
 }
 
 .assigned-pills {

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { Pool } from "pg";
 import { createClient } from "@supabase/supabase-js";
+import { isStudentInAssignedClasses } from "@/lib/adminAuth";
 import type {
   AssignedClass,
   ClassInchargeUser,
@@ -672,25 +673,89 @@ export async function adminUpdateStudent(
 }
 
 // --- Class Incharge Users ---
+export async function pruneAssignedStudentsForClasses(
+  assignedClasses: AssignedClass[],
+  assignedStudents: string[]
+): Promise<{ pruned: string[]; removedCount: number }> {
+  if (!assignedStudents || assignedStudents.length === 0) {
+    return { pruned: [], removedCount: 0 };
+  }
+  const pool = getPgPool();
+  const uniqueRefs = Array.from(new Set(assignedStudents.filter(Boolean)));
+  const { rows } = await pool.query(
+    `SELECT reference_no, course_name, current_year, semester
+     FROM reg_form.student_registrations
+     WHERE reference_no = ANY($1::text[])`,
+    [uniqueRefs]
+  );
+
+  const byRef = new Map<
+    string,
+    { courseName: string; currentYear: string; semester: string }
+  >();
+  for (const r of rows) {
+    byRef.set(String(r.reference_no), {
+      courseName: String(r.course_name || ""),
+      currentYear: String(r.current_year || ""),
+      semester: String(r.semester || ""),
+    });
+  }
+
+  const pruned: string[] = [];
+  let removedCount = 0;
+  for (const ref of uniqueRefs) {
+    const stu = byRef.get(ref);
+    if (!stu) {
+      removedCount += 1;
+      continue;
+    }
+    if (isStudentInAssignedClasses(assignedClasses, stu)) {
+      removedCount += 1;
+      continue;
+    }
+    pruned.push(ref);
+  }
+  return { pruned, removedCount };
+}
+
 export async function listClassIncharges(): Promise<ClassInchargeUser[]> {
   const pool = getPgPool();
   const { rows } = await pool.query(
-    `SELECT id, username, full_name, assigned_classes, is_active, must_reset_password, created_at
+    `SELECT id, username, full_name, assigned_classes, assigned_students, is_active, must_reset_password, created_at
      FROM reg_form.class_incharges
      ORDER BY created_at DESC`
   );
-  return rows.map((r) => ({
-    id: Number(r.id),
-    username: String(r.username),
-    fullName: String(r.full_name),
-    assignedClasses: Array.isArray(r.assigned_classes)
-      ? (r.assigned_classes as AssignedClass[])
-      : [],
-    isActive: Boolean(r.is_active),
-    mustResetPassword: Boolean(r.must_reset_password),
-    createdAt:
-      r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
-  }));
+  return Promise.all(
+    rows.map(async (r) => {
+      const assignedClasses = Array.isArray(r.assigned_classes)
+        ? (r.assigned_classes as AssignedClass[])
+        : [];
+      const rawStudents = Array.isArray(r.assigned_students)
+        ? (r.assigned_students as string[])
+        : [];
+      const { pruned, removedCount } = await pruneAssignedStudentsForClasses(
+        assignedClasses,
+        rawStudents
+      );
+      if (removedCount > 0) {
+        await pool.query(
+          `UPDATE reg_form.class_incharges SET assigned_students = $2 WHERE id = $1`,
+          [r.id, JSON.stringify(pruned)]
+        );
+      }
+      return {
+        id: Number(r.id),
+        username: String(r.username),
+        fullName: String(r.full_name),
+        assignedClasses,
+        assignedStudents: pruned,
+        isActive: Boolean(r.is_active),
+        mustResetPassword: Boolean(r.must_reset_password),
+        createdAt:
+          r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+      };
+    })
+  );
 }
 
 export async function findClassInchargeForLogin(username: string): Promise<{
@@ -699,12 +764,13 @@ export async function findClassInchargeForLogin(username: string): Promise<{
   fullName: string;
   passwordHash: string;
   assignedClasses: AssignedClass[];
+  assignedStudents: string[];
   isActive: boolean;
   mustResetPassword: boolean;
 } | null> {
   const pool = getPgPool();
   const { rows } = await pool.query(
-    `SELECT id, username, full_name, password_hash, assigned_classes, is_active, must_reset_password
+    `SELECT id, username, full_name, password_hash, assigned_classes, assigned_students, is_active, must_reset_password
      FROM reg_form.class_incharges
      WHERE LOWER(username) = LOWER($1)
      LIMIT 1`,
@@ -712,14 +778,29 @@ export async function findClassInchargeForLogin(username: string): Promise<{
   );
   if (rows.length === 0) return null;
   const r = rows[0];
+  const assignedClasses = Array.isArray(r.assigned_classes)
+    ? (r.assigned_classes as AssignedClass[])
+    : [];
+  const rawStudents = Array.isArray(r.assigned_students)
+    ? (r.assigned_students as string[])
+    : [];
+  const { pruned, removedCount } = await pruneAssignedStudentsForClasses(
+    assignedClasses,
+    rawStudents
+  );
+  if (removedCount > 0) {
+    await pool.query(
+      `UPDATE reg_form.class_incharges SET assigned_students = $2 WHERE id = $1`,
+      [r.id, JSON.stringify(pruned)]
+    );
+  }
   return {
     id: Number(r.id),
     username: String(r.username),
     fullName: String(r.full_name),
     passwordHash: String(r.password_hash),
-    assignedClasses: Array.isArray(r.assigned_classes)
-      ? (r.assigned_classes as AssignedClass[])
-      : [],
+    assignedClasses,
+    assignedStudents: pruned,
     isActive: Boolean(r.is_active),
     mustResetPassword: Boolean(r.must_reset_password),
   };
@@ -730,17 +811,23 @@ export async function createClassIncharge(input: {
   fullName: string;
   passwordHash: string;
   assignedClasses: AssignedClass[];
+  assignedStudents?: string[];
 }): Promise<ClassInchargeUser> {
   const pool = getPgPool();
+  const { pruned } = await pruneAssignedStudentsForClasses(
+    input.assignedClasses,
+    input.assignedStudents || []
+  );
   const { rows } = await pool.query(
-    `INSERT INTO reg_form.class_incharges (username, full_name, password_hash, assigned_classes, must_reset_password)
-     VALUES ($1, $2, $3, $4, TRUE)
-     RETURNING id, username, full_name, assigned_classes, is_active, must_reset_password, created_at`,
+    `INSERT INTO reg_form.class_incharges (username, full_name, password_hash, assigned_classes, assigned_students, must_reset_password)
+     VALUES ($1, $2, $3, $4, $5, TRUE)
+     RETURNING id, username, full_name, assigned_classes, assigned_students, is_active, must_reset_password, created_at`,
     [
       input.username.trim().toLowerCase(),
       input.fullName.trim(),
       input.passwordHash,
       JSON.stringify(input.assignedClasses),
+      JSON.stringify(pruned),
     ]
   );
   const r = rows[0];
@@ -750,6 +837,9 @@ export async function createClassIncharge(input: {
     fullName: String(r.full_name),
     assignedClasses: Array.isArray(r.assigned_classes)
       ? (r.assigned_classes as AssignedClass[])
+      : [],
+    assignedStudents: Array.isArray(r.assigned_students)
+      ? (r.assigned_students as string[])
       : [],
     isActive: Boolean(r.is_active),
     mustResetPassword: Boolean(r.must_reset_password),
@@ -762,22 +852,45 @@ export async function updateClassIncharge(
   id: number,
   updates: {
     assignedClasses?: AssignedClass[];
+    assignedStudents?: string[];
     isActive?: boolean;
     passwordHash?: string;
     mustResetPassword?: boolean;
   }
-): Promise<boolean> {
+): Promise<{ ok: boolean; assignedStudents?: string[]; removedCount?: number }> {
   const pool = getPgPool();
+  const existingRes = await pool.query(
+    `SELECT assigned_classes, assigned_students FROM reg_form.class_incharges WHERE id = $1 LIMIT 1`,
+    [id]
+  );
+  if (existingRes.rows.length === 0) return { ok: false };
+
+  const currentClasses = Array.isArray(existingRes.rows[0].assigned_classes)
+    ? (existingRes.rows[0].assigned_classes as AssignedClass[])
+    : [];
+  const currentStudents = Array.isArray(existingRes.rows[0].assigned_students)
+    ? (existingRes.rows[0].assigned_students as string[])
+    : [];
+
+  const nextClasses = updates.assignedClasses ?? currentClasses;
+  const nextRawStudents = updates.assignedStudents ?? currentStudents;
+  const { pruned, removedCount } = await pruneAssignedStudentsForClasses(
+    nextClasses,
+    nextRawStudents
+  );
+
   const { rowCount } = await pool.query(
     `UPDATE reg_form.class_incharges SET
-       assigned_classes = COALESCE($2, assigned_classes),
-       is_active = COALESCE($3, is_active),
-       password_hash = COALESCE($4, password_hash),
-       must_reset_password = COALESCE($5, must_reset_password)
+       assigned_classes = $2,
+       assigned_students = $3,
+       is_active = COALESCE($4, is_active),
+       password_hash = COALESCE($5, password_hash),
+       must_reset_password = COALESCE($6, must_reset_password)
      WHERE id = $1`,
     [
       id,
-      updates.assignedClasses ? JSON.stringify(updates.assignedClasses) : null,
+      JSON.stringify(nextClasses),
+      JSON.stringify(pruned),
       typeof updates.isActive === "boolean" ? updates.isActive : null,
       updates.passwordHash || null,
       typeof updates.mustResetPassword === "boolean"
@@ -785,7 +898,11 @@ export async function updateClassIncharge(
         : null,
     ]
   );
-  return (rowCount ?? 0) > 0;
+  return {
+    ok: (rowCount ?? 0) > 0,
+    assignedStudents: pruned,
+    removedCount,
+  };
 }
 
 export async function completeInchargePasswordReset(

@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { canAccessStudent, getAdminSession } from "@/lib/adminAuth";
+import { canAccessStudent, getAdminSession, type AdminSession } from "@/lib/adminAuth";
 import {
   adminUpdateStudent,
   deleteStudentPermanently,
+  findClassInchargeForLogin,
   findRegistrationByReference,
   listRegistrations,
   setStudentDisabled,
@@ -15,8 +16,24 @@ import {
 } from "@/lib/validation";
 import type { RegistrationFormData } from "@/types/registration";
 
-export async function GET() {
+async function resolveEffectiveSession(): Promise<AdminSession | null> {
   const session = await getAdminSession();
+  if (!session) return null;
+  if (session.role === "superadmin") return session;
+
+  const fresh = await findClassInchargeForLogin(session.username);
+  if (!fresh || !fresh.isActive) return null;
+  return {
+    username: fresh.username,
+    fullName: fresh.fullName,
+    role: "incharge",
+    assignedClasses: fresh.assignedClasses,
+    assignedStudents: fresh.assignedStudents,
+  };
+}
+
+export async function GET() {
+  const session = await resolveEffectiveSession();
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -35,7 +52,7 @@ export async function GET() {
 }
 
 export async function PATCH(request: Request) {
-  const session = await getAdminSession();
+  const session = await resolveEffectiveSession();
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -94,7 +111,7 @@ export async function PATCH(request: Request) {
 }
 
 export async function PUT(request: Request) {
-  const session = await getAdminSession();
+  const session = await resolveEffectiveSession();
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -167,7 +184,7 @@ export async function PUT(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const session = await getAdminSession();
+  const session = await resolveEffectiveSession();
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

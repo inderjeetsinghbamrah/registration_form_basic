@@ -88,6 +88,7 @@ export interface RegistrationRecord extends RegistrationFormData {
 export interface AssignedClass {
   courseName: string;
   currentYear: string; // e.g. "1st Year" | "2nd Year" | "3rd Year" | "ALL"
+  semester?: string; // e.g. "1".."6" | "ALL"
 }
 
 export interface ClassInchargeUser {
@@ -95,6 +96,7 @@ export interface ClassInchargeUser {
   username: string;
   fullName: string;
   assignedClasses: AssignedClass[];
+  assignedStudents: string[]; // Array of student referenceNo values
   isActive: boolean;
   mustResetPassword: boolean;
   createdAt: string;

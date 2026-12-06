@@ -26,7 +26,22 @@ function sanitizeClasses(raw: unknown): AssignedClass[] {
     .map((c) => ({
       courseName: c.courseName.trim(),
       currentYear: c.currentYear.trim(),
+      semester:
+        typeof c.semester === "string" && c.semester.trim()
+          ? c.semester.trim()
+          : "ALL",
     }));
+}
+
+function sanitizeStudentRefs(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(
+      raw
+        .filter((r): r is string => typeof r === "string" && r.trim().length > 0)
+        .map((r) => r.trim())
+    )
+  );
 }
 
 export async function GET() {
@@ -120,6 +135,7 @@ export async function PATCH(request: Request) {
     const body = (await request.json()) as {
       id?: number;
       assignedClasses?: unknown;
+      assignedStudents?: unknown;
       isActive?: boolean;
       resetToDefault?: boolean;
     };
@@ -129,9 +145,12 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: "Invalid incharge ID." }, { status: 400 });
     }
 
-    const ok = await updateClassIncharge(id, {
+    const result = await updateClassIncharge(id, {
       assignedClasses: body.assignedClasses
         ? sanitizeClasses(body.assignedClasses)
+        : undefined,
+      assignedStudents: body.assignedStudents
+        ? sanitizeStudentRefs(body.assignedStudents)
         : undefined,
       isActive: typeof body.isActive === "boolean" ? body.isActive : undefined,
       passwordHash: body.resetToDefault
@@ -140,10 +159,14 @@ export async function PATCH(request: Request) {
       mustResetPassword: body.resetToDefault ? true : undefined,
     });
 
-    if (!ok) {
+    if (!result.ok) {
       return NextResponse.json({ error: "Incharge not found." }, { status: 404 });
     }
-    return NextResponse.json({ success: true });
+    return NextResponse.json({
+      success: true,
+      assignedStudents: result.assignedStudents,
+      removedCount: result.removedCount || 0,
+    });
   } catch (error) {
     console.error("Update incharge error:", error);
     return NextResponse.json(

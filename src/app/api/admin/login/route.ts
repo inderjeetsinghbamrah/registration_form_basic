@@ -116,6 +116,7 @@ export async function POST(request: Request) {
           fullName: incharge.fullName,
           role: "incharge" as const,
           assignedClasses: incharge.assignedClasses,
+          assignedStudents: incharge.assignedStudents,
         };
         const sessionToken = createSessionToken(session);
         const response = NextResponse.json({
@@ -167,6 +168,7 @@ export async function POST(request: Request) {
         fullName: superadmin.fullName,
         role: "superadmin" as const,
         assignedClasses: [],
+        assignedStudents: [],
       };
       const sessionToken = createSessionToken(session);
       const response = NextResponse.json({
@@ -222,6 +224,7 @@ export async function POST(request: Request) {
           fullName: sa.fullName,
           role: "superadmin" as const,
           assignedClasses: [],
+          assignedStudents: [],
         };
         const sessionToken = createSessionToken(session);
         const response = NextResponse.json({ authenticated: true, session });
@@ -250,6 +253,7 @@ export async function POST(request: Request) {
         fullName: incharge.fullName,
         role: "incharge" as const,
         assignedClasses: incharge.assignedClasses,
+        assignedStudents: incharge.assignedStudents,
       };
       const sessionToken = createSessionToken(session);
       const response = NextResponse.json({

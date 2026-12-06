@@ -11,6 +11,7 @@ export interface AdminSession {
   fullName: string;
   role: "superadmin" | "incharge";
   assignedClasses: AssignedClass[];
+  assignedStudents: string[];
 }
 
 interface SessionTokenPayload extends AdminSession {
@@ -192,22 +193,39 @@ export async function getAdminSession(): Promise<AdminSession | null> {
       assignedClasses: Array.isArray(parsed.assignedClasses)
         ? parsed.assignedClasses
         : [],
+      assignedStudents: Array.isArray(parsed.assignedStudents)
+        ? parsed.assignedStudents
+        : [],
     };
   } catch {
     return null;
   }
 }
 
-export function canAccessStudent(
-  session: AdminSession,
-  student: { courseName: string; currentYear: string }
+export function isStudentInAssignedClasses(
+  assignedClasses: AssignedClass[],
+  student: { courseName: string; currentYear: string; semester?: string }
 ): boolean {
-  if (session.role === "superadmin") return true;
-  return session.assignedClasses.some(
+  return assignedClasses.some(
     (c) =>
       c.courseName === student.courseName &&
-      (c.currentYear === "ALL" || c.currentYear === student.currentYear)
+      (c.currentYear === "ALL" || c.currentYear === student.currentYear) &&
+      (!c.semester || c.semester === "ALL" || c.semester === student.semester)
   );
+}
+
+export function canAccessStudent(
+  session: AdminSession,
+  student: {
+    referenceNo: string;
+    courseName: string;
+    currentYear: string;
+    semester?: string;
+  }
+): boolean {
+  if (session.role === "superadmin") return true;
+  if (session.assignedStudents?.includes(student.referenceNo)) return true;
+  return isStudentInAssignedClasses(session.assignedClasses, student);
 }
 
 export function getTotpQrUrl(secretOverride?: string, emailOverride?: string): string {

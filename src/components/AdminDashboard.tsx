@@ -75,7 +75,12 @@ export function AdminDashboard() {
   const [newInchargeUser, setNewInchargeUser] = useState("");
   const [pickCourse, setPickCourse] = useState<string>(COURSE_OPTIONS[0]);
   const [pickYear, setPickYear] = useState<string>("ALL");
+  const [pickSem, setPickSem] = useState<string>("ALL");
   const [assignedList, setAssignedList] = useState<AssignedClass[]>([]);
+  const [mapStudentPick, setMapStudentPick] = useState<Record<number, string>>({});
+  const [addClassPick, setAddClassPick] = useState<
+    Record<number, { courseName: string; currentYear: string; semester: string }>
+  >({});
   const [inchargeSaving, setInchargeSaving] = useState(false);
   const [inchargeMsg, setInchargeMsg] = useState("");
   const { showToast } = useToast();
@@ -532,13 +537,164 @@ export function AdminDashboard() {
   // Class Incharge handlers
   const handleAddAssignedClass = () => {
     const exists = assignedList.some(
-      (c) => c.courseName === pickCourse && c.currentYear === pickYear
+      (c) =>
+        c.courseName === pickCourse &&
+        c.currentYear === pickYear &&
+        (c.semester || "ALL") === pickSem
     );
     if (!exists) {
       setAssignedList((prev) => [
         ...prev,
-        { courseName: pickCourse, currentYear: pickYear },
+        { courseName: pickCourse, currentYear: pickYear, semester: pickSem },
       ]);
+    }
+  };
+
+  const isCoveredByClasses = (
+    classes: AssignedClass[],
+    stu: RegistrationRecord
+  ): boolean =>
+    classes.some(
+      (c) =>
+        c.courseName === stu.courseName &&
+        (c.currentYear === "ALL" || c.currentYear === stu.currentYear) &&
+        (!c.semester || c.semester === "ALL" || c.semester === stu.semester)
+    );
+
+  const handleMapStudentToIncharge = async (
+    user: ClassInchargeUser,
+    referenceNo: string
+  ) => {
+    if (!referenceNo) return;
+    const stu = students.find((s) => s.referenceNo === referenceNo);
+    if (stu && isCoveredByClasses(user.assignedClasses, stu)) {
+      showToast(
+        "info",
+        `${stu.studentName} is already included in ${user.fullName}'s assigned class grouping.`,
+        "Already Included"
+      );
+      return;
+    }
+
+    const nextStudents = Array.from(
+      new Set([...(user.assignedStudents || []), referenceNo])
+    );
+    const res = await fetch("/api/admin/incharges", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: user.id, assignedStudents: nextStudents }),
+    });
+    const json = (await res.json()) as {
+      success?: boolean;
+      assignedStudents?: string[];
+      error?: string;
+    };
+    if (!res.ok) {
+      showToast("error", json.error || "Failed to map student.");
+      return;
+    }
+    setIncharges((prev) =>
+      prev.map((u) =>
+        u.id === user.id
+          ? { ...u, assignedStudents: json.assignedStudents || nextStudents }
+          : u
+      )
+    );
+    setMapStudentPick((prev) => ({ ...prev, [user.id]: "" }));
+    showToast("success", `Mapped ${stu?.studentName || referenceNo} to ${user.fullName}.`);
+  };
+
+  const handleUnmapStudentFromIncharge = async (
+    user: ClassInchargeUser,
+    referenceNo: string
+  ) => {
+    const nextStudents = (user.assignedStudents || []).filter((r) => r !== referenceNo);
+    const res = await fetch("/api/admin/incharges", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: user.id, assignedStudents: nextStudents }),
+    });
+    if (res.ok) {
+      setIncharges((prev) =>
+        prev.map((u) =>
+          u.id === user.id ? { ...u, assignedStudents: nextStudents } : u
+        )
+      );
+      showToast("info", "Removed special student mapping.");
+    }
+  };
+
+  const handleAddClassToExistingIncharge = async (user: ClassInchargeUser) => {
+    const pick = addClassPick[user.id] || {
+      courseName: COURSE_OPTIONS[0],
+      currentYear: "ALL",
+      semester: "ALL",
+    };
+    const exists = user.assignedClasses.some(
+      (c) =>
+        c.courseName === pick.courseName &&
+        c.currentYear === pick.currentYear &&
+        (c.semester || "ALL") === pick.semester
+    );
+    if (exists) {
+      showToast("info", "This class grouping is already assigned.");
+      return;
+    }
+    const nextClasses = [...user.assignedClasses, pick];
+    const res = await fetch("/api/admin/incharges", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: user.id, assignedClasses: nextClasses }),
+    });
+    const json = (await res.json()) as {
+      assignedStudents?: string[];
+      removedCount?: number;
+    };
+    if (res.ok) {
+      setIncharges((prev) =>
+        prev.map((u) =>
+          u.id === user.id
+            ? {
+                ...u,
+                assignedClasses: nextClasses,
+                assignedStudents: json.assignedStudents || u.assignedStudents,
+              }
+            : u
+        )
+      );
+      if (json.removedCount && json.removedCount > 0) {
+        showToast(
+          "info",
+          `Class added & removed ${json.removedCount} redundant special student mapping(s) now covered by class grouping.`,
+          "Auto-Cleaned Mappings"
+        );
+      } else {
+        showToast("success", "Class assigned to incharge.");
+      }
+    }
+  };
+
+  const handleRemoveClassFromIncharge = async (
+    user: ClassInchargeUser,
+    idx: number
+  ) => {
+    if (user.assignedClasses.length <= 1 && (user.assignedStudents || []).length === 0) {
+      showToast("warning", "Incharge must have at least one class or student assigned.");
+      return;
+    }
+    const nextClasses = user.assignedClasses.filter((_, i) => i !== idx);
+    const res = await fetch("/api/admin/incharges", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: user.id, assignedClasses: nextClasses }),
+    });
+    if (res.ok) {
+      setIncharges((prev) =>
+        prev.map((u) =>
+          u.id === user.id ? { ...u, assignedClasses: nextClasses } : u
+        )
+      );
+      showToast("info", "Removed class assignment.");
     }
   };
 
@@ -1488,7 +1644,7 @@ export function AdminDashboard() {
                 </div>
 
                 <div className="sub-section-title">Assign Classes *</div>
-                <div className="assign-class-row">
+                <div className="assign-class-row assign-class-row-4">
                   <select
                     value={pickCourse}
                     onChange={(e) => setPickCourse(e.target.value)}
@@ -1508,6 +1664,17 @@ export function AdminDashboard() {
                     <option value="2nd Year">2nd Year</option>
                     <option value="3rd Year">3rd Year</option>
                   </select>
+                  <select
+                    value={pickSem}
+                    onChange={(e) => setPickSem(e.target.value)}
+                  >
+                    <option value="ALL">All Semesters</option>
+                    {["1", "2", "3", "4", "5", "6"].map((sem) => (
+                      <option key={sem} value={sem}>
+                        Sem {sem}
+                      </option>
+                    ))}
+                  </select>
                   <button
                     type="button"
                     className="btn-outline"
@@ -1520,8 +1687,15 @@ export function AdminDashboard() {
                 {assignedList.length > 0 && (
                   <div className="assigned-pills">
                     {assignedList.map((c, idx) => (
-                      <span key={`${c.courseName}-${c.currentYear}`} className="assigned-pill">
-                        {c.courseName} ({c.currentYear})
+                      <span
+                        key={`${c.courseName}-${c.currentYear}-${c.semester || "ALL"}`}
+                        className="assigned-pill"
+                      >
+                        {c.courseName} ({c.currentYear}
+                        {c.semester && c.semester !== "ALL"
+                          ? ` · Sem ${c.semester}`
+                          : ""}
+                        )
                         <button
                           type="button"
                           onClick={() =>
@@ -1579,14 +1753,171 @@ export function AdminDashboard() {
                       </div>
 
                       <div className="assigned-pills">
-                        {u.assignedClasses.map((c) => (
+                        {u.assignedClasses.map((c, cIdx) => (
                           <span
-                            key={`${c.courseName}-${c.currentYear}`}
+                            key={`${c.courseName}-${c.currentYear}-${c.semester || "ALL"}`}
                             className="assigned-pill"
                           >
-                            {c.courseName} ({c.currentYear})
+                            {c.courseName} ({c.currentYear}
+                            {c.semester && c.semester !== "ALL"
+                              ? ` · Sem ${c.semester}`
+                              : ""}
+                            )
+                            <button
+                              type="button"
+                              title="Remove class"
+                              onClick={() => handleRemoveClassFromIncharge(u, cIdx)}
+                            >
+                              ✕
+                            </button>
                           </span>
                         ))}
+                      </div>
+
+                      {/* Add Class to Existing Incharge */}
+                      <div className="incharge-inline-map">
+                        <select
+                          value={
+                            addClassPick[u.id]?.courseName || COURSE_OPTIONS[0]
+                          }
+                          onChange={(e) =>
+                            setAddClassPick((prev) => ({
+                              ...prev,
+                              [u.id]: {
+                                courseName: e.target.value,
+                                currentYear: prev[u.id]?.currentYear || "ALL",
+                                semester: prev[u.id]?.semester || "ALL",
+                              },
+                            }))
+                          }
+                        >
+                          {COURSE_OPTIONS.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={addClassPick[u.id]?.currentYear || "ALL"}
+                          onChange={(e) =>
+                            setAddClassPick((prev) => ({
+                              ...prev,
+                              [u.id]: {
+                                courseName:
+                                  prev[u.id]?.courseName || COURSE_OPTIONS[0],
+                                currentYear: e.target.value,
+                                semester: prev[u.id]?.semester || "ALL",
+                              },
+                            }))
+                          }
+                        >
+                          <option value="ALL">All Years</option>
+                          <option value="1st Year">1st Year</option>
+                          <option value="2nd Year">2nd Year</option>
+                          <option value="3rd Year">3rd Year</option>
+                        </select>
+                        <select
+                          value={addClassPick[u.id]?.semester || "ALL"}
+                          onChange={(e) =>
+                            setAddClassPick((prev) => ({
+                              ...prev,
+                              [u.id]: {
+                                courseName:
+                                  prev[u.id]?.courseName || COURSE_OPTIONS[0],
+                                currentYear: prev[u.id]?.currentYear || "ALL",
+                                semester: e.target.value,
+                              },
+                            }))
+                          }
+                        >
+                          <option value="ALL">All Sem</option>
+                          {["1", "2", "3", "4", "5", "6"].map((sem) => (
+                            <option key={sem} value={sem}>
+                              Sem {sem}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="btn-outline btn-sm"
+                          onClick={() => handleAddClassToExistingIncharge(u)}
+                        >
+                          + Class
+                        </button>
+                      </div>
+
+                      {/* Special Individual Student Mapping */}
+                      <div className="special-map-box">
+                        <div className="field-hint" style={{ margin: "0 0 6px" }}>
+                          <strong>Special Mapped Students</strong> (outside assigned classes):
+                        </div>
+                        {(u.assignedStudents || []).length > 0 && (
+                          <div className="assigned-pills" style={{ marginBottom: "8px" }}>
+                            {(u.assignedStudents || []).map((refNo) => {
+                              const stu = students.find((x) => x.referenceNo === refNo);
+                              return (
+                                <span
+                                  key={refNo}
+                                  className="assigned-pill assigned-pill-special"
+                                >
+                                  {stu
+                                    ? `${stu.studentName} (${stu.boardRollNumber} · ${stu.courseName})`
+                                    : refNo}
+                                  <button
+                                    type="button"
+                                    title="Unmap student"
+                                    onClick={() =>
+                                      handleUnmapStudentFromIncharge(u, refNo)
+                                    }
+                                  >
+                                    ✕
+                                  </button>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+                        <div className="incharge-map-student-row">
+                          <select
+                            value={mapStudentPick[u.id] || ""}
+                            onChange={(e) =>
+                              setMapStudentPick((prev) => ({
+                                ...prev,
+                                [u.id]: e.target.value,
+                              }))
+                            }
+                          >
+                            <option value="">
+                              Select specific student to map...
+                            </option>
+                            {students
+                              .filter(
+                                (stu) =>
+                                  !isCoveredByClasses(u.assignedClasses, stu) &&
+                                  !(u.assignedStudents || []).includes(stu.referenceNo)
+                              )
+                              .map((stu) => (
+                                <option key={stu.referenceNo} value={stu.referenceNo}>
+                                  {stu.studentName} · {stu.boardRollNumber} ({stu.courseName}{" "}
+                                  {stu.currentYear}
+                                  {stu.semester && stu.semester !== "N/A"
+                                    ? ` Sem ${stu.semester}`
+                                    : ""}
+                                  )
+                                </option>
+                              ))}
+                          </select>
+                          <button
+                            type="button"
+                            className="btn-outline btn-sm"
+                            disabled={!mapStudentPick[u.id]}
+                            onClick={() =>
+                              handleMapStudentToIncharge(u, mapStudentPick[u.id])
+                            }
+                          >
+                            + Map Student
+                          </button>
+                        </div>
                       </div>
 
                       <div className="admin-student-actions">
