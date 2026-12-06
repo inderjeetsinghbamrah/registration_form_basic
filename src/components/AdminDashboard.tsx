@@ -77,10 +77,19 @@ export function AdminDashboard() {
   const [pickYear, setPickYear] = useState<string>("ALL");
   const [pickSem, setPickSem] = useState<string>("ALL");
   const [assignedList, setAssignedList] = useState<AssignedClass[]>([]);
-  const [mapStudentPick, setMapStudentPick] = useState<Record<number, string>>({});
   const [addClassPick, setAddClassPick] = useState<
     Record<number, { courseName: string; currentYear: string; semester: string }>
   >({});
+  // Modal for multi-selecting & filtering specific students to map to an incharge
+  const [mapModalIncharge, setMapModalIncharge] =
+    useState<ClassInchargeUser | null>(null);
+  const [mapSearch, setMapSearch] = useState("");
+  const [mapCourseFilter, setMapCourseFilter] = useState("ALL");
+  const [mapYearFilter, setMapYearFilter] = useState("ALL");
+  const [mapSemFilter, setMapSemFilter] = useState("ALL");
+  const [selectedMapRefs, setSelectedMapRefs] = useState<string[]>([]);
+  const [mapSaving, setMapSaving] = useState(false);
+
   const [inchargeSaving, setInchargeSaving] = useState(false);
   const [inchargeMsg, setInchargeMsg] = useState("");
   const { showToast } = useToast();
@@ -561,47 +570,87 @@ export function AdminDashboard() {
         (!c.semester || c.semester === "ALL" || c.semester === stu.semester)
     );
 
-  const handleMapStudentToIncharge = async (
-    user: ClassInchargeUser,
-    referenceNo: string
-  ) => {
-    if (!referenceNo) return;
-    const stu = students.find((s) => s.referenceNo === referenceNo);
-    if (stu && isCoveredByClasses(user.assignedClasses, stu)) {
-      showToast(
-        "info",
-        `${stu.studentName} is already included in ${user.fullName}'s assigned class grouping.`,
-        "Already Included"
-      );
-      return;
-    }
+  const openMapStudentModal = (user: ClassInchargeUser) => {
+    setMapModalIncharge(user);
+    setMapSearch("");
+    setMapCourseFilter("ALL");
+    setMapYearFilter("ALL");
+    setMapSemFilter("ALL");
+    setSelectedMapRefs([]);
+  };
 
-    const nextStudents = Array.from(
-      new Set([...(user.assignedStudents || []), referenceNo])
-    );
-    const res = await fetch("/api/admin/incharges", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: user.id, assignedStudents: nextStudents }),
+  const mapModalCandidates = useMemo(() => {
+    if (!mapModalIncharge) return [];
+    const q = mapSearch.trim().toLowerCase();
+    const hasFilter =
+      q.length > 0 ||
+      mapCourseFilter !== "ALL" ||
+      mapYearFilter !== "ALL" ||
+      mapSemFilter !== "ALL";
+    if (!hasFilter) return [];
+
+    return students.filter((stu) => {
+      if (isCoveredByClasses(mapModalIncharge.assignedClasses, stu)) return false;
+      if ((mapModalIncharge.assignedStudents || []).includes(stu.referenceNo)) {
+        return false;
+      }
+      if (mapCourseFilter !== "ALL" && stu.courseName !== mapCourseFilter) return false;
+      if (mapYearFilter !== "ALL" && stu.currentYear !== mapYearFilter) return false;
+      if (mapSemFilter !== "ALL" && stu.semester !== mapSemFilter) return false;
+      if (!q) return true;
+      return (
+        stu.studentName.toLowerCase().includes(q) ||
+        stu.boardRollNumber.toLowerCase().includes(q) ||
+        stu.classRollNumber.toLowerCase().includes(q)
+      );
     });
-    const json = (await res.json()) as {
-      success?: boolean;
-      assignedStudents?: string[];
-      error?: string;
-    };
-    if (!res.ok) {
-      showToast("error", json.error || "Failed to map student.");
-      return;
+  }, [
+    mapModalIncharge,
+    students,
+    mapSearch,
+    mapCourseFilter,
+    mapYearFilter,
+    mapSemFilter,
+  ]);
+
+  const handleConfirmMultiMap = async () => {
+    if (!mapModalIncharge || selectedMapRefs.length === 0) return;
+    setMapSaving(true);
+    try {
+      const nextStudents = Array.from(
+        new Set([...(mapModalIncharge.assignedStudents || []), ...selectedMapRefs])
+      );
+      const res = await fetch("/api/admin/incharges", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: mapModalIncharge.id,
+          assignedStudents: nextStudents,
+        }),
+      });
+      const json = (await res.json()) as {
+        assignedStudents?: string[];
+        error?: string;
+      };
+      if (!res.ok) {
+        showToast("error", json.error || "Failed to map students.");
+        return;
+      }
+      setIncharges((prev) =>
+        prev.map((u) =>
+          u.id === mapModalIncharge.id
+            ? { ...u, assignedStudents: json.assignedStudents || nextStudents }
+            : u
+        )
+      );
+      showToast(
+        "success",
+        `Mapped ${selectedMapRefs.length} student(s) to ${mapModalIncharge.fullName}.`
+      );
+      setMapModalIncharge(null);
+    } finally {
+      setMapSaving(false);
     }
-    setIncharges((prev) =>
-      prev.map((u) =>
-        u.id === user.id
-          ? { ...u, assignedStudents: json.assignedStudents || nextStudents }
-          : u
-      )
-    );
-    setMapStudentPick((prev) => ({ ...prev, [user.id]: "" }));
-    showToast("success", `Mapped ${stu?.studentName || referenceNo} to ${user.fullName}.`);
   };
 
   const handleUnmapStudentFromIncharge = async (
@@ -1848,11 +1897,21 @@ export function AdminDashboard() {
 
                       {/* Special Individual Student Mapping */}
                       <div className="special-map-box">
-                        <div className="field-hint" style={{ margin: "0 0 6px" }}>
-                          <strong>Special Mapped Students</strong> (outside assigned classes):
+                        <div className="special-map-head">
+                          <span className="field-hint" style={{ margin: 0 }}>
+                            <strong>Special Mapped Students</strong> (
+                            {(u.assignedStudents || []).length})
+                          </span>
+                          <button
+                            type="button"
+                            className="btn-outline btn-sm"
+                            onClick={() => openMapStudentModal(u)}
+                          >
+                            + Map Students
+                          </button>
                         </div>
                         {(u.assignedStudents || []).length > 0 && (
-                          <div className="assigned-pills" style={{ marginBottom: "8px" }}>
+                          <div className="assigned-pills" style={{ marginTop: "8px" }}>
                             {(u.assignedStudents || []).map((refNo) => {
                               const stu = students.find((x) => x.referenceNo === refNo);
                               return (
@@ -1877,47 +1936,6 @@ export function AdminDashboard() {
                             })}
                           </div>
                         )}
-                        <div className="incharge-map-student-row">
-                          <select
-                            value={mapStudentPick[u.id] || ""}
-                            onChange={(e) =>
-                              setMapStudentPick((prev) => ({
-                                ...prev,
-                                [u.id]: e.target.value,
-                              }))
-                            }
-                          >
-                            <option value="">
-                              Select specific student to map...
-                            </option>
-                            {students
-                              .filter(
-                                (stu) =>
-                                  !isCoveredByClasses(u.assignedClasses, stu) &&
-                                  !(u.assignedStudents || []).includes(stu.referenceNo)
-                              )
-                              .map((stu) => (
-                                <option key={stu.referenceNo} value={stu.referenceNo}>
-                                  {stu.studentName} · {stu.boardRollNumber} ({stu.courseName}{" "}
-                                  {stu.currentYear}
-                                  {stu.semester && stu.semester !== "N/A"
-                                    ? ` Sem ${stu.semester}`
-                                    : ""}
-                                  )
-                                </option>
-                              ))}
-                          </select>
-                          <button
-                            type="button"
-                            className="btn-outline btn-sm"
-                            disabled={!mapStudentPick[u.id]}
-                            onClick={() =>
-                              handleMapStudentToIncharge(u, mapStudentPick[u.id])
-                            }
-                          >
-                            + Map Student
-                          </button>
-                        </div>
                       </div>
 
                       <div className="admin-student-actions">
@@ -1998,6 +2016,193 @@ export function AdminDashboard() {
                 height={200}
                 style={{ borderRadius: "8px", border: "1px solid var(--border-light)" }}
               />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Multi-Select Filterable Map Students Modal */}
+      {mapModalIncharge && (
+        <div
+          className="crop-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Map specific students to class incharge"
+        >
+          <div className="crop-modal" style={{ maxWidth: "680px" }}>
+            <div className="crop-modal-head">
+              <div>
+                <h3 style={{ margin: 0 }}>
+                  Map Students to {mapModalIncharge.fullName}
+                </h3>
+                <span className="field-hint" style={{ margin: 0 }}>
+                  Filter students and select multiple to map (excludes students already in
+                  assigned classes)
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn-text btn-sm"
+                onClick={() => setMapModalIncharge(null)}
+              >
+                ✕ Close
+              </button>
+            </div>
+
+            <div className="map-modal-body">
+              <div className="map-modal-filters">
+                <input
+                  type="text"
+                  placeholder="Search Name, Board Roll, Class Roll..."
+                  value={mapSearch}
+                  onChange={(e) => setMapSearch(e.target.value)}
+                />
+                <select
+                  value={mapCourseFilter}
+                  onChange={(e) => setMapCourseFilter(e.target.value)}
+                >
+                  <option value="ALL">All Courses</option>
+                  {COURSE_OPTIONS.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={mapYearFilter}
+                  onChange={(e) => setMapYearFilter(e.target.value)}
+                >
+                  <option value="ALL">All Years</option>
+                  <option value="1st Year">1st Year</option>
+                  <option value="2nd Year">2nd Year</option>
+                  <option value="3rd Year">3rd Year</option>
+                </select>
+                <select
+                  value={mapSemFilter}
+                  onChange={(e) => setMapSemFilter(e.target.value)}
+                >
+                  <option value="ALL">All Sem</option>
+                  {["1", "2", "3", "4", "5", "6", "N/A"].map((sem) => (
+                    <option key={sem} value={sem}>
+                      {sem === "N/A" ? "Annual (N/A)" : `Sem ${sem}`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {mapSearch.trim() === "" &&
+              mapCourseFilter === "ALL" &&
+              mapYearFilter === "ALL" &&
+              mapSemFilter === "ALL" ? (
+                <div className="empty-qual-box" style={{ marginTop: "12px" }}>
+                  Enter a search term or choose a Course / Year / Semester filter above to
+                  view matching students.
+                </div>
+              ) : mapModalCandidates.length === 0 ? (
+                <div className="empty-qual-box" style={{ marginTop: "12px" }}>
+                  No unmapped students match these filters.
+                </div>
+              ) : (
+                <>
+                  <div className="map-select-bar">
+                    <span className="field-hint" style={{ margin: 0 }}>
+                      {mapModalCandidates.length} matching ·{" "}
+                      <strong>{selectedMapRefs.length}</strong> selected
+                    </span>
+                    <div style={{ display: "flex", gap: "8px" }}>
+                      <button
+                        type="button"
+                        className="btn-text btn-xs"
+                        onClick={() =>
+                          setSelectedMapRefs(
+                            mapModalCandidates.map((s) => s.referenceNo)
+                          )
+                        }
+                      >
+                        Select All
+                      </button>
+                      {selectedMapRefs.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn-text btn-xs"
+                          onClick={() => setSelectedMapRefs([])}
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="map-candidates-list">
+                    {mapModalCandidates.map((stu) => {
+                      const checked = selectedMapRefs.includes(stu.referenceNo);
+                      return (
+                        <label
+                          key={stu.referenceNo}
+                          className={`map-candidate-row ${checked ? "is-selected" : ""}`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              setSelectedMapRefs((prev) =>
+                                e.target.checked
+                                  ? [...prev, stu.referenceNo]
+                                  : prev.filter((r) => r !== stu.referenceNo)
+                              );
+                            }}
+                          />
+                          {stu.photoDataUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={stu.photoDataUrl}
+                              alt={stu.studentName}
+                              className="admin-table-avatar"
+                            />
+                          ) : (
+                            <div className="admin-table-avatar admin-avatar-fallback">
+                              {stu.studentName.slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <strong>{stu.studentName}</strong>
+                            <div className="field-hint" style={{ margin: 0 }}>
+                              {stu.classRollNumber || "—"} · Board:{" "}
+                              <strong>{stu.boardRollNumber}</strong>
+                            </div>
+                            <div className="field-hint" style={{ margin: 0 }}>
+                              {stu.courseName} · {stu.currentYear}
+                              {stu.semester && stu.semester !== "N/A"
+                                ? ` · Sem ${stu.semester}`
+                                : ""}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="crop-modal-foot">
+              <button
+                type="button"
+                className="btn-outline"
+                onClick={() => setMapModalIncharge(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={selectedMapRefs.length === 0 || mapSaving}
+                onClick={handleConfirmMultiMap}
+              >
+                {mapSaving
+                  ? "Mapping..."
+                  : `Map Selected (${selectedMapRefs.length})`}
+              </button>
             </div>
           </div>
         </div>

@@ -1830,6 +1830,81 @@ body:has(.admin-page-wrapper) {
   color: #92400e;
 }
 
+.special-map-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.map-modal-body {
+  padding: 14px 16px;
+  overflow-y: auto;
+  max-height: 66dvh;
+}
+
+.map-modal-filters {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+@media (min-width: 600px) {
+  .map-modal-filters {
+    grid-template-columns: 1.6fr 1.2fr 0.9fr 0.9fr;
+  }
+}
+
+.map-modal-filters input,
+.map-modal-filters select {
+  min-height: 40px;
+  padding: 7px 10px;
+  font-size: 0.88rem;
+}
+
+.map-select-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 12px 0 8px;
+}
+
+.map-candidates-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 42dvh;
+  overflow-y: auto;
+}
+
+.map-candidate-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1.5px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  background: #ffffff;
+}
+
+.map-candidate-row:hover {
+  border-color: var(--primary);
+}
+
+.map-candidate-row.is-selected {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+
+.map-candidate-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+  flex-shrink: 0;
+}
+
 .assigned-pills {
   display: flex;
   flex-wrap: wrap;
