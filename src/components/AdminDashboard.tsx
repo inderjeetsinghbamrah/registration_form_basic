@@ -34,6 +34,15 @@ export function AdminDashboard() {
   const [totpQrUrl, setTotpQrUrl] = useState("");
   const [showQrModal, setShowQrModal] = useState(false);
 
+  // Self-service Change Password modal (Superadmin & Class Incharges)
+  const [showChangePassModal, setShowChangePassModal] = useState(false);
+  const [cpCurrent, setCpCurrent] = useState("");
+  const [cpNew, setCpNew] = useState("");
+  const [cpConfirm, setCpConfirm] = useState("");
+  const [cpShow, setCpShow] = useState(false);
+  const [cpSaving, setCpSaving] = useState(false);
+  const [cpError, setCpError] = useState("");
+
   // Two-tier login state
   const [loginStep, setLoginStep] = useState<"password" | "totp" | "reset_password">(
     "password"
@@ -295,6 +304,46 @@ export function AdminDashboard() {
     setStudents([]);
     setIncharges([]);
     showToast("info", "Signed out securely.", "Logged Out");
+  };
+
+  const handleChangeOwnPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCpError("");
+    if (cpNew.length < 8) {
+      setCpError("New password must be at least 8 characters.");
+      return;
+    }
+    if (cpNew !== cpConfirm) {
+      setCpError("New passwords do not match.");
+      return;
+    }
+    setCpSaving(true);
+    try {
+      const res = await fetch("/api/admin/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentPassword: cpCurrent,
+          newPassword: cpNew,
+        }),
+      });
+      const json = (await res.json()) as { success?: boolean; error?: string };
+      if (!res.ok || !json.success) {
+        const msg = json.error || "Failed to update password.";
+        setCpError(msg);
+        showToast("error", msg, "Password Update Failed");
+        return;
+      }
+      setShowChangePassModal(false);
+      setCpCurrent("");
+      setCpNew("");
+      setCpConfirm("");
+      showToast("success", "Your password has been updated successfully.", "Password Changed");
+    } catch {
+      setCpError("Network error. Please try again.");
+    } finally {
+      setCpSaving(false);
+    }
   };
 
   const handleAction = async (
@@ -1126,6 +1175,19 @@ export function AdminDashboard() {
                   2FA QR
                 </button>
               )}
+              <button
+                type="button"
+                className="header-reprint-btn"
+                onClick={() => {
+                  setCpCurrent("");
+                  setCpNew("");
+                  setCpConfirm("");
+                  setCpError("");
+                  setShowChangePassModal(true);
+                }}
+              >
+                Change Password
+              </button>
               <Link href="/" className="header-reprint-btn">
                 Student Form
               </Link>
@@ -2314,6 +2376,105 @@ export function AdminDashboard() {
                   : `Map Selected (${selectedMapRefs.length})`}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Self-Service Change Password Modal (All Users) */}
+      {showChangePassModal && (
+        <div
+          className="crop-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Change your password"
+        >
+          <div className="crop-modal" style={{ maxWidth: "430px" }}>
+            <div className="crop-modal-head">
+              <h3>Change Password</h3>
+              <button
+                type="button"
+                className="btn-text btn-sm"
+                onClick={() => setShowChangePassModal(false)}
+              >
+                ✕ Close
+              </button>
+            </div>
+
+            <form onSubmit={handleChangeOwnPassword} style={{ padding: "16px 18px" }}>
+              {cpError && <div className="alert-banner error-banner">{cpError}</div>}
+
+              <div className="field-group">
+                <label htmlFor="cp-current">Current Password *</label>
+                <div className="password-input-wrap">
+                  <input
+                    id="cp-current"
+                    type={cpShow ? "text" : "password"}
+                    autoComplete="current-password"
+                    required
+                    value={cpCurrent}
+                    onChange={(e) => setCpCurrent(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="password-toggle-btn"
+                    onClick={() => setCpShow((v) => !v)}
+                    aria-label={cpShow ? "Hide password" : "Show password"}
+                  >
+                    {cpShow ? (
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+                        <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+                        <line x1="1" y1="1" x2="23" y2="23" />
+                      </svg>
+                    ) : (
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                        <circle cx="12" cy="12" r="3" />
+                      </svg>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="field-group">
+                <label htmlFor="cp-new">New Password (min 8 chars) *</label>
+                <input
+                  id="cp-new"
+                  type={cpShow ? "text" : "password"}
+                  autoComplete="new-password"
+                  minLength={8}
+                  required
+                  value={cpNew}
+                  onChange={(e) => setCpNew(e.target.value)}
+                />
+              </div>
+
+              <div className="field-group">
+                <label htmlFor="cp-confirm">Confirm New Password *</label>
+                <input
+                  id="cp-confirm"
+                  type={cpShow ? "text" : "password"}
+                  autoComplete="new-password"
+                  minLength={8}
+                  required
+                  value={cpConfirm}
+                  onChange={(e) => setCpConfirm(e.target.value)}
+                />
+              </div>
+
+              <div className="crop-modal-foot" style={{ padding: "10px 0 0", background: "none" }}>
+                <button
+                  type="button"
+                  className="btn-outline"
+                  onClick={() => setShowChangePassModal(false)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn-primary" disabled={cpSaving}>
+                  {cpSaving ? "Updating..." : "Update Password"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
