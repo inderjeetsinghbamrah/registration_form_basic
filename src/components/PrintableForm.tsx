@@ -338,7 +338,7 @@ export function PrintableForm({
         <div className="print-sign-row">
           <div className="print-sign-left">
             <div>Date: ________________________</div>
-            <div style={{ marginTop: "10px" }}>Place: _______________________</div>
+            <div style={{ marginTop: "5px" }}>Place: _______________________</div>
           </div>
           <div className="print-sign-box">
             <div className="print-sign-line" />

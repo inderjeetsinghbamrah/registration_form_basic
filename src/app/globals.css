@@ -2129,10 +2129,17 @@ body:has(.admin-page-wrapper) {
   margin: 11mm 12mm;
 }
 
+@page {
+  size: A4 portrait;
+  margin: 7mm 9mm;
+}
+
 @media print {
+  html,
   body {
     background: #ffffff;
     padding-bottom: 0;
+    margin: 0;
     color: #000000;
   }
 
@@ -2147,31 +2154,33 @@ body:has(.admin-page-wrapper) {
   .print-sheet {
     display: block !important;
     font-family: Georgia, "Times New Roman", serif;
-    font-size: 10.5pt;
-    line-height: 1.35;
+    font-size: 8.6pt;
+    line-height: 1.22;
     color: #111827;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
   }
 
   .print-top {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
-    gap: 14px;
-    border-bottom: 2px solid #111827;
-    padding-bottom: 8px;
-    margin-bottom: 10px;
+    gap: 10px;
+    border-bottom: 1.5px solid #111827;
+    padding-bottom: 5px;
+    margin-bottom: 5px;
   }
 
   .print-brand-wrap {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
     flex: 1;
   }
 
   .print-logo {
-    width: 20mm;
-    height: 20mm;
+    width: 16mm;
+    height: 16mm;
     object-fit: contain;
     flex-shrink: 0;
   }
@@ -2181,38 +2190,38 @@ body:has(.admin-page-wrapper) {
   }
 
   .print-college-name {
-    font-size: 14.5pt;
+    font-size: 12.5pt;
     font-weight: 700;
     letter-spacing: 0.02em;
   }
 
   .print-form-title {
-    font-size: 11pt;
+    font-size: 9.8pt;
     font-weight: 700;
-    margin-top: 2px;
+    margin-top: 1px;
   }
 
   .print-course-line {
-    font-size: 10pt;
-    margin-top: 3px;
+    font-size: 9pt;
+    margin-top: 2px;
   }
 
   .print-meta-row {
     display: flex;
-    gap: 24px;
-    margin-top: 6px;
-    font-size: 9.5pt;
+    gap: 18px;
+    margin-top: 3px;
+    font-size: 8.6pt;
   }
 
   .print-photo-box {
-    width: 32mm;
-    height: 40mm;
+    width: 26mm;
+    height: 32mm;
     border: 1.5px solid #111827;
     display: flex;
     align-items: center;
     justify-content: center;
     text-align: center;
-    font-size: 8.5pt;
+    font-size: 7.5pt;
     color: #4b5563;
     overflow: hidden;
     flex-shrink: 0;
@@ -2225,13 +2234,13 @@ body:has(.admin-page-wrapper) {
   }
 
   .print-section-title {
-    font-size: 10pt;
+    font-size: 8.5pt;
     font-weight: 700;
     background: #f1f5f9;
     border: 1px solid #94a3b8;
     border-bottom: none;
-    padding: 3px 8px;
-    margin-top: 8px;
+    padding: 2px 6px;
+    margin-top: 5px;
     text-transform: uppercase;
     letter-spacing: 0.03em;
   }
@@ -2245,39 +2254,41 @@ body:has(.admin-page-wrapper) {
   .print-table td,
   .print-table th {
     border: 1px solid #94a3b8;
-    padding: 4px 7px;
-    font-size: 9.5pt;
+    padding: 2.5px 6px;
+    font-size: 8.4pt;
+    line-height: 1.2;
     vertical-align: top;
     word-break: break-word;
   }
 
   .print-extra-table {
-    margin-top: 6px;
+    margin-top: 4px;
   }
 
   .print-extra-table th {
     background: #f8fafc;
     text-align: left;
-    font-size: 9pt;
+    font-size: 8pt;
   }
 
   .print-declaration {
-    margin-top: 12px;
+    margin-top: 6px;
     border: 1px solid #475569;
-    padding: 8px 10px;
+    padding: 5px 8px;
     break-inside: avoid;
   }
 
   .print-declaration-title {
-    font-size: 9.5pt;
+    font-size: 8.5pt;
     font-weight: 700;
-    margin-bottom: 4px;
+    margin-bottom: 2px;
     text-decoration: underline;
   }
 
   .print-declaration p {
     margin: 0;
-    font-size: 9.2pt;
+    font-size: 8pt;
+    line-height: 1.22;
     text-align: justify;
   }
 
@@ -2285,25 +2296,25 @@ body:has(.admin-page-wrapper) {
     display: flex;
     justify-content: space-between;
     align-items: flex-end;
-    gap: 16px;
-    margin-top: 28px;
-    font-size: 9.2pt;
+    gap: 14px;
+    margin-top: 14px;
+    font-size: 8.3pt;
   }
 
   .print-sign-box {
     text-align: center;
-    min-width: 44mm;
+    min-width: 42mm;
   }
 
   .print-sign-line {
     border-bottom: 1px solid #111827;
-    height: 18px;
-    margin-bottom: 4px;
+    height: 14px;
+    margin-bottom: 2px;
   }
 
   .print-sign-label {
     font-weight: 700;
-    font-size: 9pt;
+    font-size: 8pt;
   }
 }
 
