@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
+import { checkRateLimit } from "@/lib/cache";
 import {
   findRegistrationByBoardRoll,
   listRegistrations,
@@ -14,29 +15,13 @@ import {
 import type { RegistrationFormData } from "@/types/registration";
 
 const MAX_BODY_BYTES = 3 * 1024 * 1024; // 3 MB max (includes optional passport photo)
-const RATE_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+const RATE_WINDOW_SECONDS = 15 * 60; // 15 minutes
 const RATE_MAX_REQUESTS = 10;
-
-const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 
 function getClientIp(request: Request): string {
   const forwarded = request.headers.get("x-forwarded-for");
   if (forwarded) return forwarded.split(",")[0].trim();
   return request.headers.get("x-real-ip") || "unknown";
-}
-
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const entry = rateLimitMap.get(ip);
-  if (!entry || now > entry.resetAt) {
-    rateLimitMap.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-    return false;
-  }
-  if (entry.count >= RATE_MAX_REQUESTS) {
-    return true;
-  }
-  entry.count += 1;
-  return false;
 }
 
 function isAdminAuthorized(request: Request): boolean {
@@ -73,7 +58,12 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   const ip = getClientIp(request);
-  if (isRateLimited(ip)) {
+  const { allowed } = await checkRateLimit(
+    `reg:${ip}`,
+    RATE_MAX_REQUESTS,
+    RATE_WINDOW_SECONDS
+  );
+  if (!allowed) {
     return NextResponse.json(
       { error: "Too many submissions. Please wait a few minutes and try again." },
       { status: 429 }

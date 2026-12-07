@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
+import { checkRateLimit } from "@/lib/cache";
 import {
   findRegistrationByBoardRoll,
   getLatestCorrectionRequest,
 } from "@/lib/db";
 
-const RATE_WINDOW_MS = 15 * 60 * 1000;
+const RATE_WINDOW_SECONDS = 15 * 60;
 const RATE_MAX_LOOKUPS = 20;
-const lookupRateMap = new Map<string, { count: number; resetAt: number }>();
 
 function getClientIp(request: Request): string {
   const forwarded = request.headers.get("x-forwarded-for");
@@ -14,21 +14,14 @@ function getClientIp(request: Request): string {
   return request.headers.get("x-real-ip") || "unknown";
 }
 
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const entry = lookupRateMap.get(ip);
-  if (!entry || now > entry.resetAt) {
-    lookupRateMap.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-    return false;
-  }
-  if (entry.count >= RATE_MAX_LOOKUPS) return true;
-  entry.count += 1;
-  return false;
-}
-
 export async function POST(request: Request) {
   const ip = getClientIp(request);
-  if (isRateLimited(ip)) {
+  const { allowed } = await checkRateLimit(
+    `lookup:${ip}`,
+    RATE_MAX_LOOKUPS,
+    RATE_WINDOW_SECONDS
+  );
+  if (!allowed) {
     return NextResponse.json(
       { error: "Too many lookup attempts. Please wait a few minutes and try again." },
       { status: 429 }

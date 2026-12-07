@@ -11,6 +11,7 @@ import {
   verifyPreAuthToken,
   verifyTotpCodeWithSecret,
 } from "@/lib/adminAuth";
+import { checkRateLimit } from "@/lib/cache";
 import {
   completeInchargePasswordReset,
   completeSuperadminPasswordReset,
@@ -18,26 +19,13 @@ import {
   findSuperadminForLogin,
 } from "@/lib/db";
 
-const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_WINDOW_SECONDS = 15 * 60;
 const LOGIN_MAX_ATTEMPTS = 8;
-const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
 function getClientIp(request: Request): string {
   const forwarded = request.headers.get("x-forwarded-for");
   if (forwarded) return forwarded.split(",")[0].trim();
   return request.headers.get("x-real-ip") || "unknown";
-}
-
-function isLoginRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const entry = loginAttempts.get(ip);
-  if (!entry || now > entry.resetAt) {
-    loginAttempts.set(ip, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
-    return false;
-  }
-  if (entry.count >= LOGIN_MAX_ATTEMPTS) return true;
-  entry.count += 1;
-  return false;
 }
 
 export async function GET() {
@@ -59,7 +47,12 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const ip = getClientIp(request);
-  if (isLoginRateLimited(ip)) {
+  const { allowed } = await checkRateLimit(
+    `login:${ip}`,
+    LOGIN_MAX_ATTEMPTS,
+    LOGIN_WINDOW_SECONDS
+  );
+  if (!allowed) {
     return NextResponse.json(
       { error: "Too many login attempts. Please wait 15 minutes and try again." },
       { status: 429 }

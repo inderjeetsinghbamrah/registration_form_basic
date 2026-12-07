@@ -2,6 +2,13 @@ import crypto from "node:crypto";
 import { Pool } from "pg";
 import { createClient } from "@supabase/supabase-js";
 import { isStudentInAssignedClasses } from "@/lib/adminAuth";
+import {
+  CACHE_KEYS,
+  cachedFetch,
+  invalidateCorrectionCaches,
+  invalidateInchargeCaches,
+  invalidateStudentCaches,
+} from "@/lib/cache";
 import type {
   AssignedClass,
   ClassInchargeUser,
@@ -185,6 +192,10 @@ export async function saveRegistration(
   ];
 
   await pool.query(query, values);
+  await invalidateStudentCaches({
+    referenceNo,
+    boardRollNumber: data.boardRollNumber,
+  });
 
   return {
     ...data,
@@ -286,42 +297,61 @@ async function resolveSignedPhotoUrl(storedPath: string): Promise<string> {
   if (slashIdx <= 0) return "";
   const bucket = storedPath.slice(0, slashIdx);
   const filePath = storedPath.slice(slashIdx + 1);
-  const supabase = getSupabaseStorageAdmin();
-  if (!supabase) return "";
-  const { data } = await supabase.storage.from(bucket).createSignedUrl(filePath, 300);
-  return data?.signedUrl || "";
+
+  return cachedFetch(
+    `reg:photo:${storedPath}`,
+    async () => {
+      const supabase = getSupabaseStorageAdmin();
+      if (!supabase) return "";
+      const { data } = await supabase.storage.from(bucket).createSignedUrl(filePath, 300);
+      return data?.signedUrl || "";
+    },
+    { l1TtlSeconds: 180, redisTtlSeconds: 240 }
+  );
 }
 
 export async function findRegistrationByBoardRoll(
   boardRollNumber: string
 ): Promise<RegistrationRecord | null> {
-  const pool = getPgPool();
-  const { rows } = await pool.query(
-    `SELECT * FROM reg_form.student_registrations
-     WHERE LOWER(TRIM(board_roll_number)) = LOWER(TRIM($1))
-     ORDER BY submitted_at DESC
-     LIMIT 1`,
-    [boardRollNumber]
-  );
+  return cachedFetch(
+    CACHE_KEYS.STUDENT_BY_BOARD(boardRollNumber),
+    async () => {
+      const pool = getPgPool();
+      const { rows } = await pool.query(
+        `SELECT * FROM reg_form.student_registrations
+         WHERE LOWER(TRIM(board_roll_number)) = LOWER(TRIM($1))
+         ORDER BY submitted_at DESC
+         LIMIT 1`,
+        [boardRollNumber]
+      );
 
-  if (rows.length === 0) return null;
-  const row = rows[0] as Record<string, unknown>;
-  const photoUrl = await resolveSignedPhotoUrl(String(row.photo_data_url || ""));
-  return mapRowToRecord(row, photoUrl);
+      if (rows.length === 0) return null;
+      const row = rows[0] as Record<string, unknown>;
+      const photoUrl = await resolveSignedPhotoUrl(String(row.photo_data_url || ""));
+      return mapRowToRecord(row, photoUrl);
+    },
+    { l1TtlSeconds: 15, redisTtlSeconds: 120 }
+  );
 }
 
 export async function listRegistrations(): Promise<RegistrationRecord[]> {
-  const pool = getPgPool();
-  const { rows } = await pool.query(
-    `SELECT * FROM reg_form.student_registrations ORDER BY submitted_at DESC LIMIT 500`
-  );
+  return cachedFetch(
+    CACHE_KEYS.ALL_STUDENTS,
+    async () => {
+      const pool = getPgPool();
+      const { rows } = await pool.query(
+        `SELECT * FROM reg_form.student_registrations ORDER BY submitted_at DESC LIMIT 500`
+      );
 
-  return Promise.all(
-    rows.map(async (row) => {
-      const r = row as Record<string, unknown>;
-      const photoUrl = await resolveSignedPhotoUrl(String(r.photo_data_url || ""));
-      return mapRowToRecord(r, photoUrl);
-    })
+      return Promise.all(
+        rows.map(async (row) => {
+          const r = row as Record<string, unknown>;
+          const photoUrl = await resolveSignedPhotoUrl(String(r.photo_data_url || ""));
+          return mapRowToRecord(r, photoUrl);
+        })
+      );
+    },
+    { l1TtlSeconds: 15, redisTtlSeconds: 120 }
   );
 }
 
@@ -452,6 +482,10 @@ export async function updateUnlockedRegistration(
   const { rows } = await pool.query(query, values);
   if (rows.length === 0) return null;
   const r = rows[0] as Record<string, unknown>;
+  await invalidateStudentCaches({
+    referenceNo,
+    boardRollNumber: data.boardRollNumber,
+  });
   const photoUrl = await resolveSignedPhotoUrl(String(r.photo_data_url || ""));
   return mapRowToRecord(r, photoUrl);
 }
@@ -468,7 +502,11 @@ export async function setStudentEditLock(
      WHERE reference_no = $1`,
     [referenceNo, canEdit]
   );
-  return (rowCount ?? 0) > 0;
+  if ((rowCount ?? 0) > 0) {
+    await invalidateStudentCaches({ referenceNo });
+    return true;
+  }
+  return false;
 }
 
 export async function setStudentDisabled(
@@ -483,7 +521,11 @@ export async function setStudentDisabled(
      WHERE reference_no = $1`,
     [referenceNo, isDisabled]
   );
-  return (rowCount ?? 0) > 0;
+  if ((rowCount ?? 0) > 0) {
+    await invalidateStudentCaches({ referenceNo });
+    return true;
+  }
+  return false;
 }
 
 export async function deleteStudentPermanently(referenceNo: string): Promise<boolean> {
@@ -495,6 +537,9 @@ export async function deleteStudentPermanently(referenceNo: string): Promise<boo
     [referenceNo]
   );
   if (rows.length === 0) return false;
+
+  await invalidateStudentCaches({ referenceNo });
+  await invalidateCorrectionCaches(referenceNo);
 
   const storedPath = String((rows[0] as Record<string, unknown>).photo_data_url || "");
   if (storedPath && !storedPath.startsWith("data:") && storedPath.includes("/")) {
@@ -512,15 +557,21 @@ export async function deleteStudentPermanently(referenceNo: string): Promise<boo
 export async function findRegistrationByReference(
   referenceNo: string
 ): Promise<RegistrationRecord | null> {
-  const pool = getPgPool();
-  const { rows } = await pool.query(
-    `SELECT * FROM reg_form.student_registrations WHERE reference_no = $1 LIMIT 1`,
-    [referenceNo]
+  return cachedFetch(
+    CACHE_KEYS.STUDENT_BY_REF(referenceNo),
+    async () => {
+      const pool = getPgPool();
+      const { rows } = await pool.query(
+        `SELECT * FROM reg_form.student_registrations WHERE reference_no = $1 LIMIT 1`,
+        [referenceNo]
+      );
+      if (rows.length === 0) return null;
+      const r = rows[0] as Record<string, unknown>;
+      const photoUrl = await resolveSignedPhotoUrl(String(r.photo_data_url || ""));
+      return mapRowToRecord(r, photoUrl);
+    },
+    { l1TtlSeconds: 15, redisTtlSeconds: 120 }
   );
-  if (rows.length === 0) return null;
-  const r = rows[0] as Record<string, unknown>;
-  const photoUrl = await resolveSignedPhotoUrl(String(r.photo_data_url || ""));
-  return mapRowToRecord(r, photoUrl);
 }
 
 export async function adminUpdateStudent(
@@ -669,6 +720,10 @@ export async function adminUpdateStudent(
   const { rows } = await pool.query(query, values);
   if (rows.length === 0) return null;
   const r = rows[0] as Record<string, unknown>;
+  await invalidateStudentCaches({
+    referenceNo,
+    boardRollNumber: merged.boardRollNumber,
+  });
   const photoUrl = await resolveSignedPhotoUrl(String(r.photo_data_url || ""));
   return mapRowToRecord(r, photoUrl);
 }
@@ -720,42 +775,48 @@ export async function pruneAssignedStudentsForClasses(
 }
 
 export async function listClassIncharges(): Promise<ClassInchargeUser[]> {
-  const pool = getPgPool();
-  const { rows } = await pool.query(
-    `SELECT id, username, full_name, assigned_classes, assigned_students, is_active, must_reset_password, created_at
-     FROM reg_form.class_incharges
-     ORDER BY created_at DESC`
-  );
-  return Promise.all(
-    rows.map(async (r) => {
-      const assignedClasses = Array.isArray(r.assigned_classes)
-        ? (r.assigned_classes as AssignedClass[])
-        : [];
-      const rawStudents = Array.isArray(r.assigned_students)
-        ? (r.assigned_students as string[])
-        : [];
-      const { pruned, removedCount } = await pruneAssignedStudentsForClasses(
-        assignedClasses,
-        rawStudents
+  return cachedFetch(
+    CACHE_KEYS.ALL_INCHARGES,
+    async () => {
+      const pool = getPgPool();
+      const { rows } = await pool.query(
+        `SELECT id, username, full_name, assigned_classes, assigned_students, is_active, must_reset_password, created_at
+         FROM reg_form.class_incharges
+         ORDER BY created_at DESC`
       );
-      if (removedCount > 0) {
-        await pool.query(
-          `UPDATE reg_form.class_incharges SET assigned_students = $2 WHERE id = $1`,
-          [r.id, JSON.stringify(pruned)]
-        );
-      }
-      return {
-        id: Number(r.id),
-        username: String(r.username),
-        fullName: String(r.full_name),
-        assignedClasses,
-        assignedStudents: pruned,
-        isActive: Boolean(r.is_active),
-        mustResetPassword: Boolean(r.must_reset_password),
-        createdAt:
-          r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
-      };
-    })
+      return Promise.all(
+        rows.map(async (r) => {
+          const assignedClasses = Array.isArray(r.assigned_classes)
+            ? (r.assigned_classes as AssignedClass[])
+            : [];
+          const rawStudents = Array.isArray(r.assigned_students)
+            ? (r.assigned_students as string[])
+            : [];
+          const { pruned, removedCount } = await pruneAssignedStudentsForClasses(
+            assignedClasses,
+            rawStudents
+          );
+          if (removedCount > 0) {
+            await pool.query(
+              `UPDATE reg_form.class_incharges SET assigned_students = $2 WHERE id = $1`,
+              [r.id, JSON.stringify(pruned)]
+            );
+          }
+          return {
+            id: Number(r.id),
+            username: String(r.username),
+            fullName: String(r.full_name),
+            assignedClasses,
+            assignedStudents: pruned,
+            isActive: Boolean(r.is_active),
+            mustResetPassword: Boolean(r.must_reset_password),
+            createdAt:
+              r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+          };
+        })
+      );
+    },
+    { l1TtlSeconds: 20, redisTtlSeconds: 300 }
   );
 }
 
@@ -832,6 +893,7 @@ export async function createClassIncharge(input: {
     ]
   );
   const r = rows[0];
+  await invalidateInchargeCaches();
   return {
     id: Number(r.id),
     username: String(r.username),
@@ -899,6 +961,9 @@ export async function updateClassIncharge(
         : null,
     ]
   );
+  if ((rowCount ?? 0) > 0) {
+    await invalidateInchargeCaches();
+  }
   return {
     ok: (rowCount ?? 0) > 0,
     assignedStudents: pruned,
@@ -917,7 +982,11 @@ export async function completeInchargePasswordReset(
      WHERE LOWER(username) = LOWER($1)`,
     [username.trim(), newPasswordHash]
   );
-  return (rowCount ?? 0) > 0;
+  if ((rowCount ?? 0) > 0) {
+    await invalidateInchargeCaches();
+    return true;
+  }
+  return false;
 }
 
 // --- Superadmin Accounts (Database-backed) ---
@@ -995,16 +1064,22 @@ function mapCorrectionRow(r: Record<string, unknown>): CorrectionRequest {
 export async function getLatestCorrectionRequest(
   referenceNo: string
 ): Promise<CorrectionRequest | null> {
-  const pool = getPgPool();
-  const { rows } = await pool.query(
-    `SELECT * FROM reg_form.correction_requests
-     WHERE reference_no = $1
-     ORDER BY created_at DESC
-     LIMIT 1`,
-    [referenceNo]
+  return cachedFetch(
+    CACHE_KEYS.LATEST_CORRECTION(referenceNo),
+    async () => {
+      const pool = getPgPool();
+      const { rows } = await pool.query(
+        `SELECT * FROM reg_form.correction_requests
+         WHERE reference_no = $1
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [referenceNo]
+      );
+      if (rows.length === 0) return null;
+      return mapCorrectionRow(rows[0] as Record<string, unknown>);
+    },
+    { l1TtlSeconds: 10, redisTtlSeconds: 60 }
   );
-  if (rows.length === 0) return null;
-  return mapCorrectionRow(rows[0] as Record<string, unknown>);
 }
 
 export async function createCorrectionRequest(input: {
@@ -1036,17 +1111,24 @@ export async function createCorrectionRequest(input: {
       input.reason.trim(),
     ]
   );
+  await invalidateCorrectionCaches(input.referenceNo);
   return mapCorrectionRow(rows[0] as Record<string, unknown>);
 }
 
 export async function listPendingCorrectionRequests(): Promise<CorrectionRequest[]> {
-  const pool = getPgPool();
-  const { rows } = await pool.query(
-    `SELECT * FROM reg_form.correction_requests
-     WHERE status = 'pending'
-     ORDER BY created_at DESC`
+  return cachedFetch(
+    CACHE_KEYS.PENDING_CORRECTIONS,
+    async () => {
+      const pool = getPgPool();
+      const { rows } = await pool.query(
+        `SELECT * FROM reg_form.correction_requests
+         WHERE status = 'pending'
+         ORDER BY created_at DESC`
+      );
+      return rows.map((r) => mapCorrectionRow(r as Record<string, unknown>));
+    },
+    { l1TtlSeconds: 10, redisTtlSeconds: 60 }
   );
-  return rows.map((r) => mapCorrectionRow(r as Record<string, unknown>));
 }
 
 export async function markCorrectionRequestsRead(
@@ -1059,6 +1141,7 @@ export async function markCorrectionRequestsRead(
     `SELECT id, read_by_users FROM reg_form.correction_requests WHERE id = ANY($1::bigint[])`,
     [requestIds]
   );
+  let changed = false;
   for (const r of rows) {
     const current = Array.isArray(r.read_by_users) ? (r.read_by_users as string[]) : [];
     if (!current.includes(username)) {
@@ -1067,7 +1150,11 @@ export async function markCorrectionRequestsRead(
         `UPDATE reg_form.correction_requests SET read_by_users = $2 WHERE id = $1`,
         [r.id, JSON.stringify(next)]
       );
+      changed = true;
     }
+  }
+  if (changed) {
+    await invalidateCorrectionCaches();
   }
 }
 
@@ -1100,6 +1187,7 @@ export async function resolveCorrectionRequest(input: {
   if (input.action === "approve") {
     await setStudentEditLock(updated.referenceNo, true);
   }
+  await invalidateCorrectionCaches(updated.referenceNo);
   return updated;
 }
 
@@ -1109,5 +1197,9 @@ export async function deleteClassIncharge(id: number): Promise<boolean> {
     `DELETE FROM reg_form.class_incharges WHERE id = $1`,
     [id]
   );
-  return (rowCount ?? 0) > 0;
+  if ((rowCount ?? 0) > 0) {
+    await invalidateInchargeCaches();
+    return true;
+  }
+  return false;
 }
