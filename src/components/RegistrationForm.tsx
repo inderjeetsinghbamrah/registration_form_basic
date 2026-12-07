@@ -19,6 +19,7 @@ import {
   getSemesterOptions,
   getYearOptions,
   isLateralEntryAllowed,
+  normalizeTuitionFeeForCategory,
   validateAllExtraQualifications,
   validateExtraQualificationItem,
   validateField,
@@ -90,11 +91,18 @@ export function RegistrationForm() {
           return;
         }
         const parsed = JSON.parse(raw) as Partial<RegistrationFormData>;
-        setData((prev) => ({
-          ...prev,
-          ...parsed,
-          academicYear: dynamicAcademicYear,
-        }));
+        setData((prev) => {
+          const merged = {
+            ...prev,
+            ...parsed,
+            academicYear: dynamicAcademicYear,
+          };
+          merged.tuitionFees = normalizeTuitionFeeForCategory(
+            merged.feeCategory,
+            merged.tuitionFees
+          );
+          return merged;
+        });
       } catch {
         setData((prev) => ({ ...prev, academicYear: dynamicAcademicYear }));
       }
@@ -172,13 +180,7 @@ export function RegistrationForm() {
 
       // Enforce Fee Category -> Tuition Fees rules
       if (name === "feeCategory") {
-        if (value === "Full Fees" || value === "PM Scholarship") {
-          next.tuitionFees = "11000";
-        } else if (value === "Fee Waiver") {
-          next.tuitionFees = "nil";
-        } else if (value === "CM Scholarship" && next.tuitionFees === "11000") {
-          next.tuitionFees = "";
-        }
+        next.tuitionFees = normalizeTuitionFeeForCategory(value, next.tuitionFees);
       }
 
       // Auto-calculate percentage when marks change unless manually overridden
@@ -439,6 +441,7 @@ export function RegistrationForm() {
       ...INITIAL_FORM_DATA,
       ...rec,
       academicYear: rec.academicYear || getCurrentAcademicYear(),
+      tuitionFees: normalizeTuitionFeeForCategory(rec.feeCategory, rec.tuitionFees),
     });
     setEditingUnlockedRef(rec.referenceNo);
     setExistingRecord(null);

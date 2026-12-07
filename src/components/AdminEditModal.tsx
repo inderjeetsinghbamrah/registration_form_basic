@@ -12,6 +12,7 @@ import {
   getSemesterOptions,
   getYearOptions,
   isLateralEntryAllowed,
+  normalizeTuitionFeeForCategory,
   validateExtraQualificationItem,
   validateField,
   validateRegistration,
@@ -34,7 +35,13 @@ export function AdminEditModal({
   onClose,
   onSaved,
 }: AdminEditModalProps) {
-  const [data, setData] = useState<RegistrationFormData>({ ...student });
+  const [data, setData] = useState<RegistrationFormData>(() => ({
+    ...student,
+    tuitionFees: normalizeTuitionFeeForCategory(
+      student.feeCategory,
+      student.tuitionFees
+    ),
+  }));
   const [errors, setErrors] = useState<Partial<Record<RegistrationField, string>>>({});
   const [extraQualErrors, setExtraQualErrors] = useState<
     Record<string, ExtraQualificationErrors>
@@ -95,13 +102,7 @@ export function AdminEditModal({
       }
 
       if (name === "feeCategory") {
-        if (value === "Full Fees" || value === "PM Scholarship") {
-          next.tuitionFees = "11000";
-        } else if (value === "Fee Waiver") {
-          next.tuitionFees = "nil";
-        } else if (value === "CM Scholarship" && next.tuitionFees === "11000") {
-          next.tuitionFees = "";
-        }
+        next.tuitionFees = normalizeTuitionFeeForCategory(value, next.tuitionFees);
       }
 
       if ((name === "obtainedMarks" || name === "totalMarks") && !pctManual) {
@@ -1194,6 +1195,17 @@ export function AdminEditModal({
                   </label>
                 ))}
               </div>
+              {data.feeCategory && (
+                <span className="field-hint">
+                  {(data.feeCategory === "Full Fees" ||
+                    data.feeCategory === "PM Scholarship") &&
+                    `${data.feeCategory} selected — Tuition Fee is fixed at ₹11,000.`}
+                  {data.feeCategory === "CM Scholarship" &&
+                    "CM Scholarship selected — Choose ₹3,300, ₹2,200, ₹1,100, or NIL."}
+                  {data.feeCategory === "Fee Waiver" &&
+                    "Fee Waiver selected — Tuition Fee is fixed at NIL."}
+                </span>
+              )}
               {errors.tuitionFees && (
                 <div className="error-msg">{errors.tuitionFees}</div>
               )}

@@ -61,6 +61,22 @@ export function getAllowedTuitionFees(
   }
 }
 
+export function normalizeTuitionFeeForCategory(
+  feeCategory: string,
+  currentFee: RegistrationFormData["tuitionFees"]
+): RegistrationFormData["tuitionFees"] {
+  if (feeCategory === "Full Fees" || feeCategory === "PM Scholarship") {
+    return "11000";
+  }
+  if (feeCategory === "Fee Waiver") {
+    return "nil";
+  }
+  if (feeCategory === "CM Scholarship" && currentFee === "11000") {
+    return "";
+  }
+  return currentFee;
+}
+
 export function getYearOptions(
   courseName: string,
   admissionType: string
