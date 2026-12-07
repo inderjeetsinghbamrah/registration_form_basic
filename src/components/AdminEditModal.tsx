@@ -95,8 +95,9 @@ export function AdminEditModal({
       }
 
       if (name === "feeCategory") {
-        if (value === "Full Fees") next.tuitionFees = "11000";
-        else if (value === "PM Scholarship" || value === "Fee Waiver") {
+        if (value === "Full Fees" || value === "PM Scholarship") {
+          next.tuitionFees = "11000";
+        } else if (value === "Fee Waiver") {
           next.tuitionFees = "nil";
         } else if (value === "CM Scholarship" && next.tuitionFees === "11000") {
           next.tuitionFees = "";

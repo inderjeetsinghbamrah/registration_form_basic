@@ -50,10 +50,10 @@ export function getAllowedTuitionFees(
 ): Array<"11000" | "3300" | "2200" | "1100" | "nil"> {
   switch (feeCategory) {
     case "Full Fees":
+    case "PM Scholarship":
       return ["11000"];
     case "CM Scholarship":
       return ["3300", "2200", "1100", "nil"];
-    case "PM Scholarship":
     case "Fee Waiver":
       return ["nil"];
     default:

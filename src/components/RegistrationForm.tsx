@@ -172,9 +172,9 @@ export function RegistrationForm() {
 
       // Enforce Fee Category -> Tuition Fees rules
       if (name === "feeCategory") {
-        if (value === "Full Fees") {
+        if (value === "Full Fees" || value === "PM Scholarship") {
           next.tuitionFees = "11000";
-        } else if (value === "PM Scholarship" || value === "Fee Waiver") {
+        } else if (value === "Fee Waiver") {
           next.tuitionFees = "nil";
         } else if (value === "CM Scholarship" && next.tuitionFees === "11000") {
           next.tuitionFees = "";
@@ -2327,13 +2327,13 @@ export function RegistrationForm() {
                   </div>
                   {data.feeCategory && (
                     <span className="field-hint">
-                      {data.feeCategory === "Full Fees" &&
-                        "Full Fees selected — Tuition Fee is fixed at ₹11,000."}
+                      {(data.feeCategory === "Full Fees" ||
+                        data.feeCategory === "PM Scholarship") &&
+                        `${data.feeCategory} selected — Tuition Fee is fixed at ₹11,000.`}
                       {data.feeCategory === "CM Scholarship" &&
                         "CM Scholarship selected — Choose ₹3,300, ₹2,200, ₹1,100, or NIL."}
-                      {(data.feeCategory === "PM Scholarship" ||
-                        data.feeCategory === "Fee Waiver") &&
-                        `${data.feeCategory} selected — Tuition Fee is fixed at NIL.`}
+                      {data.feeCategory === "Fee Waiver" &&
+                        "Fee Waiver selected — Tuition Fee is fixed at NIL."}
                     </span>
                   )}
                   {errors.tuitionFees && (
