@@ -1649,9 +1649,8 @@ body:has(.admin-page-wrapper) {
 /* Colorful Toast Notifications */
 .toast-viewport {
   position: fixed;
-  top: 14px;
-  left: 50%;
-  transform: translateX(-50%);
+  bottom: 16px;
+  left: 12px;
   z-index: 100;
   width: calc(100% - 24px);
   max-width: 420px;
@@ -1663,9 +1662,8 @@ body:has(.admin-page-wrapper) {
 
 @media (min-width: 640px) {
   .toast-viewport {
-    left: auto;
-    right: 18px;
-    transform: none;
+    bottom: 18px;
+    left: 18px;
     width: 390px;
   }
 }
@@ -1673,7 +1671,7 @@ body:has(.admin-page-wrapper) {
 @keyframes toastSlideIn {
   from {
     opacity: 0;
-    transform: translateY(-10px) scale(0.97);
+    transform: translateY(10px) scale(0.97);
   }
   to {
     opacity: 1;
